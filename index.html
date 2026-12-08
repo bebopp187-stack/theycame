@@ -507,6 +507,22 @@ body.scoped #scope{opacity:1}body.scoped #cross{opacity:0}
 #bNade::after{content:attr(data-n);position:absolute;right:-4px;top:-4px;min-width:18px;height:18px;border-radius:9px;background:#a8f07a;color:#0a1a08;font:700 11px/18px var(--tech);text-align:center;text-shadow:none}
 #bNade.empty{opacity:.4}
 @media (max-width:820px){.tc-load{width:auto}}
+.lo-pic{grid-column:1/-1;height:40px;display:grid;place-items:center;margin:-2px 0 2px;background:radial-gradient(60% 70% at 50% 60%,rgba(95,242,255,.12),transparent 70%)}
+.lo-pic img{max-width:100%;max-height:100%;object-fit:contain;filter:drop-shadow(0 3px 4px rgba(0,0,0,.6));transition:transform .25s cubic-bezier(.2,.9,.2,1)}
+.lo-pic.nade img{max-height:36px}
+.lo-pic .lo-ic{width:34px;height:34px}
+.opt.lo:hover .lo-pic img,.opt.lo.sel .lo-pic img{transform:scale(1.08) rotate(-2deg)}
+.opt.lo.sel .lo-pic{background:radial-gradient(60% 70% at 50% 60%,rgba(255,255,255,.22),transparent 70%)}
+.opt.lo b{grid-column:1/-1}
+.lo-desc{margin:2px 0 0;min-height:1.4em;padding-left:12px;border-left:2px solid var(--lc,#5ff2ff);font:500 14px/1.4 var(--body);color:#dcecff}
+.lo-desc::before{content:"> ";color:var(--lc,#5ff2ff);font-family:var(--tech)}
+.wimg{display:none;width:132px;height:42px;object-fit:contain;object-position:center;filter:drop-shadow(0 0 6px color-mix(in srgb,var(--edge) 70%,transparent)) drop-shadow(0 2px 2px rgba(0,0,0,.8))}
+.wpn.pic .wimg{display:block}.wpn.pic .gun{display:none}
+.wimg.swap{animation:wswap .32s cubic-bezier(.2,.9,.2,1)}
+@keyframes wswap{0%{opacity:0;transform:translateX(18px) scale(.9);filter:brightness(3)}100%{opacity:1;transform:none}}
+.thr-img{width:auto;height:20px;filter:drop-shadow(0 0 5px var(--tc))}
+.touch .wimg{width:78px;height:26px}.touch .thr-img{height:16px}
+@media (orientation:portrait){.touch #banner{top:34%}}
 #menu:has(#subLoad:not([hidden])) :is(.tc-stat,.tc-sigil){display:none}
 .touch .stars{gap:3px}.touch .stars i{width:14px;height:17px}
 @media (max-width:820px){.tc-stat,.tc-sigil{display:none}.tc-col{transform:none}}
@@ -533,11 +549,12 @@ body.scoped #scope{opacity:1}body.scoped #cross{opacity:0}
   <div class="mm"><canvas id="mmap" width="300" height="300"></canvas></div>
   <div class="vit"><i class="heart"></i><div class="hp"><div id="hpFill"></div></div><span id="hpNum">100</span></div>
   <div class="wpn">
+    <img class="wimg" id="wimg" src="img/wpn/rifle.webp" alt="" draggable="false">
     <svg class="gun" viewBox="0 0 124 40" aria-hidden="true"><path d="M3 15h14l3-3h30l2-3h22l2 3h22v2h20v4h-20l-2 2H72l-5 10h-6l2-10h-8l-4 13h-8l4-13H31l-6 6H5l-2-3z"/></svg>
     <div class="ammo"><b id="ammo">30</b><span>|</span><em id="reserve">210</em></div>
     <div class="rl"><div id="rlFill"></div></div>
     <div id="reloadTxt" hidden>Reloading</div>
-    <div class="thr" id="thr"><i class="thr-ic"></i><b id="nadeN">3</b><em id="nadeL">Frag</em><kbd class="k-kb">G</kbd><kbd class="k-gp">RB</kbd></div>
+    <div class="thr" id="thr"><img class="thr-img" id="thrImg" src="img/wpn/frag.webp" alt="" draggable="false"><b id="nadeN">3</b><em id="nadeL">Frag</em><kbd class="k-kb">G</kbd><kbd class="k-gp">RB</kbd></div>
   </div>
   <div hidden><span id="crewTag"></span><span id="waveLbl"></span><b id="wave"></b><b id="left"></b></div>
   <div id="cross"><i></i><i></i><i></i><i></i><b></b></div>
@@ -4815,6 +4832,9 @@ function updateAmmo() {
   $('ammo').textContent = bm ? Math.ceil(TBEAM.energy) + 's' : sw ? (P.wAmmo[P.weapon] || 0) : b ? P.blastAmmo : P.ammo; $('reserve').textContent = bm ? 'BEAM' : sw ? sw.short : b ? 'ALIEN' : driving ? '∞' : P.reserve;
   document.querySelector('.wpn').classList.toggle('special', !!sw); document.querySelector('.wpn').style.setProperty('--wc', sw ? sw.css : '');
   document.querySelector('.wpn').classList.toggle('beam', bm);
+  const wk = driving ? null : P.weapon, im = $('wimg');
+  document.querySelector('.wpn').classList.toggle('pic', !!wk);
+  if (wk && im.dataset.k !== wk) { im.dataset.k = wk; im.src = `img/wpn/${wk}.webp`; im.classList.remove('swap'); void im.offsetWidth; im.classList.add('swap'); }
   document.querySelector('.wpn').classList.toggle('alien', b); document.querySelector('.wpn').classList.toggle('low', !b && !sw && !driving && P.reserve <= 0 && P.ammo < 10);
 }
 let lastHud = '';
@@ -5482,15 +5502,16 @@ function setLoad(s, k) {
   document.querySelectorAll(`.lo[data-s="${s}"]`).forEach(b => b.setAttribute('aria-pressed', b.dataset.k === k ? 'true' : 'false'));
   renderLoadSummary();
 }
+function loDesc(b) { const el = $('loDesc'); if (el && b && b.dataset.d) { el.textContent = b.dataset.d; el.style.setProperty('--lc', b.dataset.s === 't' ? THROW[b.dataset.k].css : '#5ff2ff'); } }
 function renderLoadSummary() {
   const el = $('mLoad'); if (el) el.textContent = [loadName('p', LOAD.p), LOAD.h === 'none' ? null : loadName('h', LOAD.h), loadName('t', LOAD.t)].filter(Boolean).join(' · ');
 }
 function buildLoadout() {
-  const grp = (s, title) => `<div class="lo-grp"><h3>${title}</h3><div class="lo-row lo-${s}">` + LOAD_OPTS[s].map(o => `<button class="opt lo" data-s="${s}" data-k="${o.k}" aria-pressed="false">
-    <span class="lo-ic lo-ic-${o.k}" aria-hidden="true"></span><b>${o.name}</b><small>${o.d}</small>
+  const grp = (s, title) => `<div class="lo-grp"><h3>${title}</h3><div class="lo-row lo-${s}">` + LOAD_OPTS[s].map(o => `<button class="opt lo" data-s="${s}" data-k="${o.k}" data-d="${o.d}" aria-pressed="false">
+    <span class="lo-pic${s === 't' ? ' nade' : ''}" aria-hidden="true">${o.k === 'none' ? `<span class="lo-ic lo-ic-none"></span>` : `<img src="img/wpn/${o.k}.webp" alt="" draggable="false">`}</span><b>${o.name}</b>
     <span class="lo-st">${LOAD_STATS[s].map((n, i) => `<span><em>${n}</em><i style="--v:${o.st[i] / 5}"></i></span>`).join('')}</span></button>`).join('') + '</div></div>';
-  $('loadBody').innerHTML = grp('p', 'Primary') + grp('h', 'Heavy') + grp('t', 'Throwable');
-  document.querySelectorAll('.lo').forEach(b => b.addEventListener('click', () => { setLoad(b.dataset.s, b.dataset.k); menuSelect(b); uiSfx('crew', .45); }));
+  $('loadBody').innerHTML = grp('p', 'Primary') + grp('h', 'Heavy') + grp('t', 'Throwable') + '<p class="lo-desc" id="loDesc"></p>';
+  document.querySelectorAll('.lo').forEach(b => { b.addEventListener('click', () => { setLoad(b.dataset.s, b.dataset.k); menuSelect(b); uiSfx('crew', .45); }); b.addEventListener('pointerenter', () => loDesc(b)); });
   for (const s of ['p', 'h', 't']) setLoad(s, LOAD[s]);
 }
 // a run starts with whatever was picked
@@ -5719,6 +5740,7 @@ function mpNadeIn(R, p) {
 function updateNadeHud() {
   const el = $('thr'); if (!el) return;
   const k = P.nadeType || LOAD.t; el.style.setProperty('--tc', THROW[k].css);
+  const ti = $('thrImg'); if (ti.dataset.k !== k) { ti.dataset.k = k; ti.src = `img/wpn/${k}.webp`; }
   $('nadeN').textContent = P.nades || 0; $('nadeL').textContent = THROW[k].label; el.classList.toggle('empty', !(P.nades > 0));
   const tb = $('bNade'); if (tb) { tb.dataset.n = P.nades || 0; tb.classList.toggle('empty', !(P.nades > 0)); }
 }
@@ -7106,6 +7128,7 @@ function menuSelect(el) {
   el.classList.add(el.classList.contains('set') ? 'focus' : 'sel');
   if (GP.active) el.scrollIntoView({ block: 'nearest' });
   if (el.closest('#mList') && el.dataset.desc) $('mDesc').textContent = el.dataset.desc;
+  if (el.matches('.lo')) loDesc(el);
 }
 function menuMove(d) {
   const items = menuItems(); if (!items.length) return;
@@ -7377,7 +7400,7 @@ buildLoadout();
   const boot = () => { menu.classList.add('boot'); clearTimeout(boot.t); boot.t = setTimeout(() => menu.classList.remove('boot'), 1400); };
   new MutationObserver(() => { if (!menu.hidden) boot(); }).observe(menu, { attributes: true, attributeFilter: ['hidden'] }); boot();
 }
-window.__tc = { LOAD, setLoad: (s, k) => setLoad(s, k), NADES, FIREZ, ARC, throwNade: () => throwNade(), applyLoadout: () => applyLoadout(), PUFF, CASE, DECAL, DEBRIS, puff: (x, y, z, o) => puff(x, y, z, o), decal: (x, z, s, k) => decal(x, z, s, k), debris: (...a) => debris(...a), get camera() { return camera; }, WPN, GUNS, ROCKETS, nextWeapon: () => nextWeapon(), pickupWeapon: k => pickupWeapon(k), get rig() { return rig; }, SCOPE, CINE, netHit: (a, d) => netHit(a, d), CITY, cityStart: r => cityStart(r), SFX, AMB, mpQuick: () => mpQuick(), mpHit: (i, d) => mpHit(i, d), REC, achUnlock: k => achUnlock(k), MP, mpHost: () => mpHost(), mpJoin: (c, k) => mpJoin(c, k), GP, get mode() { return mode; }, V3, LASER, TBEAM, SWARM, inp, fireLaser: (a, b, c, o) => fireLaser(a, b, c, o), dropLoot: (p, k) => dropLoot(p, k), collectLoot: k => collectLoot(k), boomFX: (x, y, z, s, k) => boomFX(x, y, z, s, k), freeSpot: (x, z, r) => freeSpot(x, z, r), rayClear: (x, z, ex, ez) => { const o = new V3(x, 2, z), d = new V3(ex - x, 0, ez - z), L = d.length(); d.divideScalar(L); return rayWorld(o, d, L, false).t >= L - 6; }, DEST, CARS, smashCar: (c, d, s) => smashCar(c, d, s), NPC, FIGHT, PICK, SUPPLY, aliens, drones, get van() { return van; }, MUSIC, initAudio: () => initAudio(), MURALS, endRun: w => endRun(w), wetPass, MENU_CAM, get time() { return time; }, freeze: v => { FROZEN = v; clock.getDelta(); }, sim: (sec, st = 1 / 30) => { for (let t = 0; t < sec; t += st) tick(st); }, render: () => composer.render(), tick, play: (m, r) => play(m, r), dtMax: v => { DT_MAX = v; }, lockPR: v => { prLock = 1; pr = v; renderer.setPixelRatio(pr); composer.setPixelRatio(pr); composer.setSize(innerWidth, innerHeight); }, P, setCrew, applyMood, get state() { return state; }, get score() { return score; }, killAlien: a => killAlien(a, false), killDrone: d => killDrone(d, drones.indexOf(d)) };
+window.__tc = { THREE, nadeMesh, LOAD, setLoad: (s, k) => setLoad(s, k), NADES, FIREZ, ARC, throwNade: () => throwNade(), applyLoadout: () => applyLoadout(), PUFF, CASE, DECAL, DEBRIS, puff: (x, y, z, o) => puff(x, y, z, o), decal: (x, z, s, k) => decal(x, z, s, k), debris: (...a) => debris(...a), get camera() { return camera; }, WPN, GUNS, ROCKETS, nextWeapon: () => nextWeapon(), pickupWeapon: k => pickupWeapon(k), get rig() { return rig; }, SCOPE, CINE, netHit: (a, d) => netHit(a, d), CITY, cityStart: r => cityStart(r), SFX, AMB, mpQuick: () => mpQuick(), mpHit: (i, d) => mpHit(i, d), REC, achUnlock: k => achUnlock(k), MP, mpHost: () => mpHost(), mpJoin: (c, k) => mpJoin(c, k), GP, get mode() { return mode; }, V3, LASER, TBEAM, SWARM, inp, fireLaser: (a, b, c, o) => fireLaser(a, b, c, o), dropLoot: (p, k) => dropLoot(p, k), collectLoot: k => collectLoot(k), boomFX: (x, y, z, s, k) => boomFX(x, y, z, s, k), freeSpot: (x, z, r) => freeSpot(x, z, r), rayClear: (x, z, ex, ez) => { const o = new V3(x, 2, z), d = new V3(ex - x, 0, ez - z), L = d.length(); d.divideScalar(L); return rayWorld(o, d, L, false).t >= L - 6; }, DEST, CARS, smashCar: (c, d, s) => smashCar(c, d, s), NPC, FIGHT, PICK, SUPPLY, aliens, drones, get van() { return van; }, MUSIC, initAudio: () => initAudio(), MURALS, endRun: w => endRun(w), wetPass, MENU_CAM, get time() { return time; }, freeze: v => { FROZEN = v; clock.getDelta(); }, sim: (sec, st = 1 / 30) => { for (let t = 0; t < sec; t += st) tick(st); }, render: () => composer.render(), tick, play: (m, r) => play(m, r), dtMax: v => { DT_MAX = v; }, lockPR: v => { prLock = 1; pr = v; renderer.setPixelRatio(pr); composer.setPixelRatio(pr); composer.setSize(innerWidth, innerHeight); }, P, setCrew, applyMood, get state() { return state; }, get score() { return score; }, killAlien: a => killAlien(a, false), killDrone: d => killDrone(d, drones.indexOf(d)) };
 $('play').disabled = false; $('playLbl').textContent = 'Hold the block'; $('miConvoy').disabled = false;
 menuSelect($('play'));
 </script>
