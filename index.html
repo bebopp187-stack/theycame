@@ -1295,6 +1295,40 @@ const MURAL_SET = [
   ['LIBERTY CITY', 'ONE LOVE · ONE BLOCK', 0], ['LITTLE HAITI', 'KOMBIT · NOU LA', 1], ['STRONGER TOGETHER', '62ND STREET', 2], ['LAKOU', 'LAKAY SE LAKAY', 3],
   ['MIAMI', 'SINCE FOREVER', 4], ['SAK PASE', 'NAP BOULE', 5], ['THE BLOCK', 'WE STILL HERE', 6], ['KEEP RISING', 'LIBERTY SQUARE', 7],
 ];
+// A painted mural portrait: a woman in a headwrap, three-quarter view, flat graphic shading like street murals
+function drawPortrait(g, x, y, s, pal) {
+  g.save(); g.translate(x, y); g.scale(s, s);
+  const skin = pal.skin, shade = pal.shade, hi = pal.hi;
+  // shoulders and neck
+  g.fillStyle = pal.cloth; g.beginPath(); g.moveTo(-170, 420); g.quadraticCurveTo(-150, 250, -40, 230); g.lineTo(60, 230); g.quadraticCurveTo(170, 250, 190, 420); g.closePath(); g.fill();
+  g.fillStyle = shade; g.beginPath(); g.moveTo(-42, 150); g.lineTo(52, 150); g.lineTo(60, 245); g.quadraticCurveTo(10, 270, -48, 245); g.closePath(); g.fill();
+  // face: an oval leaning slightly, darker on the far side
+  g.fillStyle = skin; g.beginPath(); g.ellipse(0, 60, 92, 122, -.05, 0, 7); g.fill();
+  g.fillStyle = shade; g.beginPath(); g.ellipse(38, 66, 58, 116, -.05, -1.2, 1.5); g.fill();
+  g.fillStyle = hi; g.globalAlpha = .55; g.beginPath(); g.ellipse(-38, 20, 24, 50, -.2, 0, 7); g.fill(); g.globalAlpha = 1;
+  // features
+  g.fillStyle = '#1a0f14';
+  g.beginPath(); g.ellipse(-36, 42, 19, 8, -.06, 0, 7); g.fill(); g.beginPath(); g.ellipse(34, 40, 17, 7, -.06, 0, 7); g.fill();
+  g.fillStyle = '#fff'; g.beginPath(); g.arc(-31, 40, 3.5, 0, 7); g.fill(); g.beginPath(); g.arc(38, 38, 3, 0, 7); g.fill();
+  g.strokeStyle = '#1a0f14'; g.lineWidth = 6; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(-60, 18); g.quadraticCurveTo(-36, 6, -14, 16); g.stroke(); g.beginPath(); g.moveTo(14, 14); g.quadraticCurveTo(36, 4, 58, 14); g.stroke();
+  g.fillStyle = shade; g.beginPath(); g.moveTo(-4, 48); g.quadraticCurveTo(-14, 92, -20, 104); g.quadraticCurveTo(0, 116, 22, 104); g.quadraticCurveTo(8, 90, 6, 48); g.fill();
+  g.fillStyle = pal.lip; g.beginPath(); g.moveTo(-34, 138); g.quadraticCurveTo(0, 124, 36, 138); g.quadraticCurveTo(0, 162, -34, 138); g.fill();
+  g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(-30, 138, 62, 3);
+  // big hoop earring
+  g.strokeStyle = '#f2c14e'; g.lineWidth = 7; g.beginPath(); g.arc(-92, 110, 26, 0, 7); g.stroke();
+  // headwrap: a tall knotted cloth in bold pattern
+  g.translate(0, -14); g.fillStyle = pal.wrap; g.beginPath(); g.moveTo(-100, 40); g.quadraticCurveTo(-120, -110, 0, -170); g.quadraticCurveTo(130, -200, 118, -40); g.quadraticCurveTo(110, 20, 96, 36); g.quadraticCurveTo(10, -40, -100, 40); g.fill();
+  g.save(); g.clip();
+  g.fillStyle = pal.wrap2; for (let k = -8; k < 8; k++) { g.beginPath(); g.ellipse(k * 34, -60 + (k % 2) * 30, 12, 26, .6, 0, 7); g.fill(); }
+  g.strokeStyle = pal.wrap2; g.lineWidth = 9; for (let k = 0; k < 5; k++) { g.beginPath(); g.moveTo(-120, -120 + k * 40); g.quadraticCurveTo(0, -150 + k * 40, 130, -110 + k * 40); g.stroke(); }
+  g.restore();
+  g.fillStyle = pal.wrap; g.beginPath(); g.ellipse(20, -180, 70, 40, -.3, 0, 7); g.fill();
+  g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 5; g.beginPath(); g.moveTo(-60, -150); g.quadraticCurveTo(10, -200, 80, -175); g.stroke();
+  g.restore();
+}
+const PORTRAIT_PALS = [{ skin: '#8a5a3c', shade: '#5e3a26', hi: '#c48a5e', lip: '#7a2a34', cloth: '#1d7a6a', wrap: '#f2c14e', wrap2: '#c8202f' }, { skin: '#6e4630', shade: '#4a2c1c', hi: '#a8714a', lip: '#5e1e2a', cloth: '#c8202f', wrap: '#1f4fa8', wrap2: '#ffd23f' },
+  { skin: '#7a4e34', shade: '#52321f', hi: '#b47c52', lip: '#6e2430', cloth: '#ff4fa8', wrap: '#12a7a1', wrap2: '#ff6b35' }, { skin: '#946044', shade: '#64402a', hi: '#cc946a', lip: '#80303a', cloth: '#ffbe0b', wrap: '#7b2cbf', wrap2: '#80ed99' }];
 function muralAtlasTex() {
   const CW = 1024, CH = 512;
   return tex(CW * 2, CH * 4, g => {
@@ -1314,22 +1348,25 @@ function muralAtlasTex() {
       for (let x = 0; x < CW; x += 34 + Math.random() * 40) { const bh = 40 + Math.random() * 120; g.fillRect(x, CH * .82 - bh, 26 + Math.random() * 30, bh + 200); }
       const palm = (x, s) => { g.save(); g.translate(x, CH); g.beginPath(); g.moveTo(-5 * s, 0); g.quadraticCurveTo(12 * s, -150 * s, 28 * s, -300 * s); g.lineTo(36 * s, -300 * s); g.quadraticCurveTo(18 * s, -150 * s, 6 * s, 0); g.fill();
         g.translate(32 * s, -300 * s); for (let k = 0; k < 7; k++) { g.rotate(Math.PI * 2 / 7); g.beginPath(); g.ellipse(64 * s, 0, 72 * s, 13 * s, .25, 0, 7); g.fill(); } g.restore(); };
-      palm(70, 1.05); palm(CW - 90, .9); if (i % 2) palm(CW * .32, .7);
+      const face = i % 2 === 1;
+      if (face) { palm(CW - 90, .9); g.fillStyle = 'rgba(0,0,0,.25)'; g.beginPath(); g.ellipse(CW * .22, CH * .62, 200, 230, 0, 0, 7); g.fill(); drawPortrait(g, CW * .22, CH * .5, .78, PORTRAIT_PALS[(i >> 1) % 4]); }
+      else { palm(70, 1.05); palm(CW - 90, .9); }
       // lettering with a heavy outline and a drop shadow, then the smaller line
       g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
       const fs = Math.min(170, 1700 / Math.max(6, title.length));
       g.font = `${fs}px Knewave, Bungee, Impact, sans-serif`;
-      g.save(); g.translate(CW / 2, CH * .38); g.rotate(-.05);
-      g.fillStyle = 'rgba(0,0,0,.45)'; g.fillText(title, 10, 12, CW * .92);
-      g.lineWidth = 20; g.strokeStyle = pal[2]; g.strokeText(title, 0, 0, CW * .92);
-      const tg = g.createLinearGradient(0, -fs / 2, 0, fs / 2); tg.addColorStop(0, '#ffffff'); tg.addColorStop(1, i % 2 ? '#ffe08a' : '#ffd1e6'); g.fillStyle = tg; g.fillText(title, 0, 0, CW * .92);
+      const tx = face ? CW * .67 : CW / 2, tw = face ? CW * .58 : CW * .92;
+      g.save(); g.translate(tx, CH * .38); g.rotate(-.05);
+      g.fillStyle = 'rgba(0,0,0,.45)'; g.fillText(title, 10, 12, tw);
+      g.lineWidth = 20; g.strokeStyle = pal[2]; g.strokeText(title, 0, 0, tw);
+      const tg = g.createLinearGradient(0, -fs / 2, 0, fs / 2); tg.addColorStop(0, '#ffffff'); tg.addColorStop(1, i % 2 ? '#ffe08a' : '#ffd1e6'); g.fillStyle = tg; g.fillText(title, 0, 0, tw);
       g.restore();
-      g.font = '800 44px "Barlow Condensed", Barlow, sans-serif'; g.fillStyle = '#fff'; g.strokeStyle = pal[2]; g.lineWidth = 8; g.strokeText(sub, CW / 2, CH * .64, CW * .8); g.fillText(sub, CW / 2, CH * .64, CW * .8);
+      g.font = '800 44px "Barlow Condensed", Barlow, sans-serif'; g.fillStyle = '#fff'; g.strokeStyle = pal[2]; g.lineWidth = 8; g.strokeText(sub, tx, CH * .64, tw * .9); g.fillText(sub, tx, CH * .64, tw * .9);
       // age: flaking paint, sun fade, tags over the top
       g.fillStyle = 'rgba(255,255,255,.08)'; g.fillRect(0, 0, CW, CH * .25);
       for (let k = 0; k < 1800; k++) { g.fillStyle = `rgba(${Math.random() < .5 ? '235,225,210' : '25,15,20'},${Math.random() * .22})`; g.fillRect(Math.random() * CW, Math.random() * CH, 2 + Math.random() * 9, 2 + Math.random() * 6); }
-      g.strokeStyle = ['#111', '#e23', '#fff'][i % 3]; g.lineWidth = 6; g.lineCap = 'round'; g.beginPath(); let tx = CW * (.1 + Math.random() * .5), ty = CH * .9; g.moveTo(tx, ty);
-      for (let k = 0; k < 8; k++) { tx += 12 + Math.random() * 14; ty = CH * (.82 + Math.random() * .14); g.lineTo(tx, ty); } g.stroke();
+      g.strokeStyle = ['#111', '#e23', '#fff'][i % 3]; g.lineWidth = 6; g.lineCap = 'round'; g.beginPath(); let gx = CW * (.1 + Math.random() * .5), gy = CH * .9; g.moveTo(gx, gy);
+      for (let k = 0; k < 8; k++) { gx += 12 + Math.random() * 14; gy = CH * (.82 + Math.random() * .14); g.lineTo(gx, gy); } g.stroke();
       g.restore();
     });
   }, { wrap: false });
@@ -1482,7 +1519,7 @@ function buildDetails(M, bp) {
   const box = (pg, x, z, ax, az, len, w, y0, y1, c) => prism(pg, oboxPl(x, z, ax, az, len, w), y0, y1, col(c));
   let nMural = 0; const CNT = window.__det = { awn: 0, sign: 0, balc: 0, ac: 0, mural: 0, clut: 0, apt: 0, shop: 0, front: 0 };
   bp.forEach((pl, i) => {
-    if (DEST.set.has(i)) return;
+    const DE = DEST.set.get(i), G = name => DE ? destGB(DE, name) : tileGB(pl[0], pl[1], name);
     const h = M.b.h[i] / 10, kind = M.b.k[i], di = M.b.d[i], n = pl.length / 2;
     if (h < 2.5) return;
     // the walls, longest first, with whether each faces a street
@@ -1495,7 +1532,7 @@ function buildDetails(M, bp) {
     }
     walls.sort((a, b) => b.L - a.L);
     if (kind === 2) CNT.apt++; if (kind === 0 || kind === 3) CNT.shop++;
-    const front = walls.find(w => w.st) || null, pg = tileGB(pl[0], pl[1], 'props'), ig = tileGB(pl[0], pl[1], 'firon');
+    const front = walls.find(w => w.st) || null, pg = G('props'), ig = G('firon');
     const floors = Math.max(1, Math.round(h / 3.5)), fh = h / floors; if (front) CNT.front++;
     // --- storefronts: an awning or a sign over the shutters, a light over the door ---
     if ((kind === 0 || kind === 3) && front && front.L >= 4.5) {
@@ -1550,6 +1587,24 @@ function buildDetails(M, bp) {
         }
         // drip stains under the AC units come from the wall grime shader; a dish on the roof edge
         if (R() < .35) { const t = RR(1, w.L - 1), x = w.ax + w.dx * t + w.nx * .3, z = w.az + w.dz * t + w.nz * .3; prism(pg, rectPl(x - .04, z - .04, x + .04, z + .04), h - .1, h + .7, col('#8a8d90')); prism(pg, oboxPl(x - w.dx * .35, z - w.dz * .35, w.dx, w.dz, .7, .12), h + .45, h + 1.1, col('#e8e6e0')); }
+      }
+    }
+    // --- houses: a front porch, a slab with steps, posts and a little roof; some with an iron rail ---
+    if (kind === 1 && front && front.L >= 6 && front.st >= 5 && R() < .7) {
+      const w = front, pw = Math.min(w.L - 1.6, RR(3.2, 5.4)), pd = Math.min(front.st - 2.8, RR(1.8, 2.4)), t0 = (w.L - pw) / 2 + RR(-.6, .6);
+      const sx = w.ax + w.dx * t0, sz = w.az + w.dz * t0, ex = sx + w.dx * pw, ez = sz + w.dz * pw;
+      if (!onAnyRoad(sx + w.nx * pd, sz + w.nz * pd, .5) && !onAnyRoad(ex + w.nx * pd, ez + w.nz * pd, .5)) {
+        const cx = (sx + ex) / 2, cz = (sz + ez) / 2, wall = col(pick(['#cfc8bb', '#bdb6a8', '#d8d0c2']));
+        prism(pg, oboxPl(sx + w.nx * pd / 2, sz + w.nz * pd / 2, w.dx, w.dz, pw, pd), 0, .32, wall);
+        prism(pg, oboxPl(cx - w.dx * .7 + w.nx * (pd + .2), cz - w.dz * .7 + w.nz * (pd + .2), w.dx, w.dz, 1.4, .4), 0, .16, wall);
+        const roofC = col(pick(['#f2eee6', '#e7dfd0', '#c9c2b6', '#7a4a3a', '#5b6b7a'])), ry = Math.min(h - .35, 2.55);
+        prism(pg, oboxPl(sx - w.dx * .15 + w.nx * (pd + .15) / 2, sz - w.dz * .15 + w.nz * (pd + .15) / 2, w.dx, w.dz, pw + .3, pd + .15), ry, ry + .14, roofC);
+        for (const tt of [.15, pw - .15]) { const px = sx + w.dx * tt + w.nx * (pd - .15), pz = sz + w.dz * tt + w.nz * (pd - .15); prism(pg, rectPl(px - .07, pz - .07, px + .07, pz + .07), .32, ry, col('#ece8df')); }
+        if (R() < .5) { const fx0 = sx + w.nx * (pd - .1), fz0 = sz + w.nz * (pd - .1), fx1 = cx - w.dx * .75 + w.nx * (pd - .1), fz1 = cz - w.dz * .75 + w.nz * (pd - .1), U = Math.hypot(fx1 - fx0, fz1 - fz0) / 1.2;
+          if (U > .4) ig.quad([fx0, .32, fz0], [fx1, .32, fz1], [fx1, 1.2, fz1], [fx0, 1.2, fz0], [w.nx, 0, w.nz], [0, 0, U, 0, U, 1, 0, 1]); }
+        { const dd = Math.hypot(cx - M.start[0], cz - M.start[1]); if (!window.__porch || dd < window.__porch[2]) window.__porch = [cx + w.nx * 11 + w.dx * 4, cz + w.nz * 11 + w.dz * 4, dd, Math.atan2(w.nx + w.dx * .35, w.nz + w.dz * .35)]; }
+        // a chair or a cooler on the porch
+        if (R() < .5) box(pg, sx + w.dx * RR(.4, pw - .9) + w.nx * RR(.4, pd - .6), sz + w.dz * RR(.4, pw - .9) + w.nz * RR(.4, pd - .6), w.dx, w.dz, .5, .5, .32, .8, pick(['#f2f2f2', '#2f6fd6', '#d23a3a', '#3a8a5a']));
       }
     }
     // --- houses: a mailbox on a post by the kerb, bins out for collection ---
@@ -1651,14 +1706,14 @@ function fillPoly(gb, pl, y, U, color) {
   for (const [a, b, c] of triangulate(pl)) upTri(gb, [pl[2 * a], pl[2 * a + 1]], [pl[2 * b], pl[2 * b + 1]], [pl[2 * c], pl[2 * c + 1]], y, U, color);
 }
 // Hip roof with eaves: a real ridge for four-sided houses, a pyramid for anything else
-function hipRoof(gb, pl, y, color) {
+function hipRoof(gb, pl, y, color, pg, trim) {
   const n = pl.length / 2, P = [];
   for (let k = 0; k < n; k++) P.push([pl[2 * k], pl[2 * k + 1]]);
   const E = P.map((p, k) => {
     const a = P[(k + n - 1) % n], b = P[(k + 1) % n];
     const l1 = Math.hypot(p[0] - a[0], p[1] - a[1]) || 1, l2 = Math.hypot(b[0] - p[0], b[1] - p[1]) || 1;
     let ox = -(p[1] - a[1]) / l1 - (b[1] - p[1]) / l2, oz = (p[0] - a[0]) / l1 + (b[0] - p[0]) / l2;
-    const ol = Math.hypot(ox, oz) || 1; return [p[0] + ox / ol * .4, p[1] + oz / ol * .4];
+    const ol = Math.hypot(ox, oz) || 1; return [p[0] + ox / ol * .62, p[1] + oz / ol * .62];
   });
   const area = -polyArea2(pl) / 2, rise = clamp(.3 * Math.sqrt(area), 1, 2.4);
   const c = polyCentroid(E.flat());
@@ -1679,6 +1734,12 @@ function hipRoof(gb, pl, y, color) {
     const nrm = (p0, p1, p2) => { const ux1 = p1[0] - p0[0], uy1 = p1[1] - p0[1], uz1 = p1[2] - p0[2], ux2 = p2[0] - p0[0], uy2 = p2[1] - p0[1], uz2 = p2[2] - p0[2]; const nx = uy1 * uz2 - uz1 * uy2, ny = uz1 * ux2 - ux1 * uz2, nz = ux1 * uy2 - uy1 * ux2, l = Math.hypot(nx, ny, nz) || 1; return [nx / l, ny / l, nz / l]; };
     if (ra === rb) { const nn = nrm(A, B, ra); gb.tri(A, B, ra, nn, [...uvOf(A), ...uvOf(B), ...uvOf(ra)], color); }
     else { const nn = nrm(A, B, rb); gb.quad(A, B, rb, ra, nn, [...uvOf(A), ...uvOf(B), ...uvOf(rb), ...uvOf(ra)], color); }
+    if (pg) {
+      // fascia board along the eave and the soffit back to the wall, so the roof has thickness and casts a band of shade
+      const nx = -dz, nz = dx, pa = P[k], pb = P[(k + 1) % n];
+      pg.quad([a[0], y - .22, a[1]], [b[0], y - .22, b[1]], [b[0], y + .02, b[1]], [a[0], y + .02, a[1]], [nx, 0, nz], [0, 0, 1, 0, 1, 1, 0, 1], trim);
+      pg.quad([pa[0], y - .2, pa[1]], [pb[0], y - .2, pb[1]], [b[0], y - .2, b[1]], [a[0], y - .2, a[1]], [0, -1, 0], [0, 0, 1, 0, 1, 1, 0, 1], trim.clone().multiplyScalar(.7));
+    }
   }
   return rise;
 }
@@ -1743,7 +1804,7 @@ function buildWorld(M) {
     }
     let top = wallH;
     if (house) {
-      const pal = HIP_ROOFS[di]; top = wallH + hipRoof(TG('hip'), pl, wallH, pal[(i * 13) % pal.length]) * .6;
+      const pal = HIP_ROOFS[di]; top = wallH + hipRoof(TG('hip'), pl, wallH, pal[(i * 13) % pal.length], TG('props'), col(PASTELS[cell][1]).lerp(col('#f2eee6'), .5)) * .6;
     } else {
       fillPoly(tileGB(cx, cz, 'flat'), pl, wallH, 3, FLAT_ROOFS[i % FLAT_ROOFS.length]);
       // parapet: the wall continues 0.45 m above the roof in the trim color, with a cap
@@ -1752,6 +1813,7 @@ function buildWorld(M) {
         const ax = pl[2 * k], az = pl[2 * k + 1], bx = pl[(2 * k + 2) % pl.length], bz = pl[(2 * k + 3) % pl.length], L = Math.hypot(bx - ax, bz - az) || 1;
         const nx = -(bz - az) / L, nz = (bx - ax) / L, ix = -nx * .25, iz = -nz * .25;
         pg.quad([ax, wallH, az], [bx, wallH, bz], [bx, wallH + .45, bz], [ax, wallH + .45, az], [nx, 0, nz], [0, 0, 1, 0, 1, 1, 0, 1], trim);
+        if (L > 1.5) prism(pg, oboxPl(ax + nx * .11 - (bx - ax) / L * .11, az + nz * .11 - (bz - az) / L * .11, (bx - ax) / L, (bz - az) / L, L + .22, .22), wallH - .28, wallH - .04, trim);
         upQuad(pg, [ax, az], [bx, bz], [bx + ix, bz + iz], [ax + ix, az + iz], wallH + .45, 1, trim);
       }
       const area = -polyArea2(pl) / 2;
@@ -7848,7 +7910,7 @@ buildLoadout();
   const boot = () => { menu.classList.add('boot'); clearTimeout(boot.t); boot.t = setTimeout(() => menu.classList.remove('boot'), 1400); };
   new MutationObserver(() => { if (!menu.hidden) boot(); }).observe(menu, { attributes: true, attributeFilter: ['hidden'] }); boot();
 }
-window.__tc = { FXQ, buildPost: () => buildPost(), get godrays() { return godrays; }, applyMood: k => applyMood(k), MOODS, sun, get hbao() { return hbao; }, film, bloomFx, wetEffect, composer, THREE, nadeMesh, LOAD, setLoad: (s, k) => setLoad(s, k), NADES, FIREZ, ARC, throwNade: () => throwNade(), applyLoadout: () => applyLoadout(), PUFF, CASE, DECAL, DEBRIS, puff: (x, y, z, o) => puff(x, y, z, o), decal: (x, z, s, k) => decal(x, z, s, k), debris: (...a) => debris(...a), get camera() { return camera; }, WPN, GUNS, ROCKETS, nextWeapon: () => nextWeapon(), pickupWeapon: k => pickupWeapon(k), get rig() { return rig; }, SCOPE, CINE, netHit: (a, d) => netHit(a, d), CITY, cityStart: r => cityStart(r), SFX, AMB, mpQuick: () => mpQuick(), mpHit: (i, d) => mpHit(i, d), REC, achUnlock: k => achUnlock(k), MP, mpHost: () => mpHost(), mpJoin: (c, k) => mpJoin(c, k), GP, get mode() { return mode; }, V3, LASER, TBEAM, SWARM, inp, fireLaser: (a, b, c, o) => fireLaser(a, b, c, o), dropLoot: (p, k) => dropLoot(p, k), collectLoot: k => collectLoot(k), boomFX: (x, y, z, s, k) => boomFX(x, y, z, s, k), freeSpot: (x, z, r) => freeSpot(x, z, r), rayClear: (x, z, ex, ez) => { const o = new V3(x, 2, z), d = new V3(ex - x, 0, ez - z), L = d.length(); d.divideScalar(L); return rayWorld(o, d, L, false).t >= L - 6; }, DEST, CARS, smashCar: (c, d, s) => smashCar(c, d, s), NPC, FIGHT, PICK, SUPPLY, aliens, drones, get van() { return van; }, MUSIC, initAudio: () => initAudio(), MURALS, endRun: w => endRun(w), wetPass, MENU_CAM, get time() { return time; }, freeze: v => { FROZEN = v; clock.getDelta(); }, sim: (sec, st = 1 / 30) => { for (let t = 0; t < sec; t += st) tick(st); }, render: () => composer.render(), tick, play: (m, r) => play(m, r), dtMax: v => { DT_MAX = v; }, lockPR: v => { prLock = 1; pr = v; renderer.setPixelRatio(pr); composer.setSize(innerWidth, innerHeight, false); }, P, setCrew, applyMood, get state() { return state; }, get score() { return score; }, killAlien: a => killAlien(a, false), killDrone: d => killDrone(d, drones.indexOf(d)) };
+window.__tc = { muralMat, FXQ, buildPost: () => buildPost(), get godrays() { return godrays; }, applyMood: k => applyMood(k), MOODS, sun, get hbao() { return hbao; }, film, bloomFx, wetEffect, composer, THREE, nadeMesh, LOAD, setLoad: (s, k) => setLoad(s, k), NADES, FIREZ, ARC, throwNade: () => throwNade(), applyLoadout: () => applyLoadout(), PUFF, CASE, DECAL, DEBRIS, puff: (x, y, z, o) => puff(x, y, z, o), decal: (x, z, s, k) => decal(x, z, s, k), debris: (...a) => debris(...a), get camera() { return camera; }, WPN, GUNS, ROCKETS, nextWeapon: () => nextWeapon(), pickupWeapon: k => pickupWeapon(k), get rig() { return rig; }, SCOPE, CINE, netHit: (a, d) => netHit(a, d), CITY, cityStart: r => cityStart(r), SFX, AMB, mpQuick: () => mpQuick(), mpHit: (i, d) => mpHit(i, d), REC, achUnlock: k => achUnlock(k), MP, mpHost: () => mpHost(), mpJoin: (c, k) => mpJoin(c, k), GP, get mode() { return mode; }, V3, LASER, TBEAM, SWARM, inp, fireLaser: (a, b, c, o) => fireLaser(a, b, c, o), dropLoot: (p, k) => dropLoot(p, k), collectLoot: k => collectLoot(k), boomFX: (x, y, z, s, k) => boomFX(x, y, z, s, k), freeSpot: (x, z, r) => freeSpot(x, z, r), rayClear: (x, z, ex, ez) => { const o = new V3(x, 2, z), d = new V3(ex - x, 0, ez - z), L = d.length(); d.divideScalar(L); return rayWorld(o, d, L, false).t >= L - 6; }, DEST, CARS, smashCar: (c, d, s) => smashCar(c, d, s), NPC, FIGHT, PICK, SUPPLY, aliens, drones, get van() { return van; }, MUSIC, initAudio: () => initAudio(), MURALS, endRun: w => endRun(w), wetPass, MENU_CAM, get time() { return time; }, freeze: v => { FROZEN = v; clock.getDelta(); }, sim: (sec, st = 1 / 30) => { for (let t = 0; t < sec; t += st) tick(st); }, render: () => composer.render(), tick, play: (m, r) => play(m, r), dtMax: v => { DT_MAX = v; }, lockPR: v => { prLock = 1; pr = v; renderer.setPixelRatio(pr); composer.setSize(innerWidth, innerHeight, false); }, P, setCrew, applyMood, get state() { return state; }, get score() { return score; }, killAlien: a => killAlien(a, false), killDrone: d => killDrone(d, drones.indexOf(d)) };
 $('play').disabled = false; $('playLbl').textContent = 'Hold the block'; $('miConvoy').disabled = false;
 menuSelect($('play'));
 </script>
