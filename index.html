@@ -40,6 +40,33 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
 #callout.on{opacity:1}
 .say{position:absolute;left:0;top:0;z-index:6;padding:5px 10px 6px;border-radius:10px 10px 10px 2px;background:rgba(8,10,18,.8);border:1px solid rgba(120,255,226,.5);box-shadow:0 0 12px rgba(80,255,220,.18);color:#f4fffc;font:700 14px/1.1 var(--cond);letter-spacing:.03em;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .2s;will-change:transform}
 .say.on{opacity:1}
+#cinebars{position:fixed;inset:0;pointer-events:none;z-index:7}
+#cinebars i{position:absolute;left:0;right:0;height:11vh;background:#000;transform:scaleY(0);transition:transform .6s cubic-bezier(.2,.7,.2,1)}
+#cinebars i.top{top:0;transform-origin:top}#cinebars i.bot{bottom:0;transform-origin:bottom}
+body.cine #cinebars i{transform:scaleY(1)}
+#hud,#touch{transition:opacity .4s}
+body.cine #hud,body.cine #touch,body.partying #hud{opacity:0!important;pointer-events:none}
+#cineTitle{position:absolute;left:0;right:0;bottom:calc(11vh + 3.5vh);text-align:center;font:400 clamp(30px,6vw,64px)/1 'Knewave',var(--display);color:#fff;text-shadow:0 4px 0 #e0262b,0 0 34px rgba(255,60,40,.45);opacity:0;transform:translateY(12px);transition:opacity .5s,transform .5s}
+#cineTitle small{display:block;margin-top:10px;font:700 clamp(12px,1.6vw,17px)/1.2 var(--cond);letter-spacing:.3em;text-transform:uppercase;color:#ffe0d4;text-shadow:0 2px 8px #000}
+#cineTitle.on{opacity:1;transform:none}
+#cineSkip{position:absolute;right:20px;bottom:calc(5.5vh - 7px);font:700 11px/1 var(--cond);letter-spacing:.24em;text-transform:uppercase;color:rgba(255,255,255,.45);opacity:0;transition:opacity .4s}
+body.cine #cineSkip{opacity:1}
+#dead.flyer .tc-dim{opacity:.3}
+#dead.flyer .tc-box{width:min(560px,calc(100% - 28px));gap:8px}
+#dead.flyer #deadEye{display:none}
+#dead.flyer .tc-title{font-size:clamp(28px,4.6vw,42px);white-space:nowrap}
+#dead.flyer .tc-desc{font-size:14px}
+@media (max-height:740px){#dead.flyer #flyerFoot{display:none}#dead.flyer .tc-desc{display:none}}
+#dead.flyer .tc-box{rotate:-1.2deg;box-shadow:0 0 0 2px var(--fj),0 18px 60px rgba(0,0,0,.55)}
+#flyerBand{margin:-28px -26px 6px;padding:18px 20px 13px;background:repeating-linear-gradient(135deg,var(--fj) 0 18px,color-mix(in srgb,var(--fj) 84%,#000) 18px 36px);color:var(--fx);text-align:center}
+#flyerBand b{display:block;font:400 clamp(36px,8vw,60px)/1 'Knewave',var(--display);text-shadow:0 3px 0 var(--ft)}
+#flyerBand span{display:block;margin-top:8px;font:800 13px/1 var(--cond);letter-spacing:.32em;text-transform:uppercase}
+#deadStats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:4px 0 2px}
+#deadStats div{padding:10px 4px 8px;border:1px solid rgba(255,255,255,.16);background:rgba(0,0,0,.35);text-align:center}
+#deadStats b{display:block;font:800 clamp(19px,3vw,28px)/1 var(--cond);color:#fff}
+#deadStats small{display:block;margin-top:6px;font:700 10px/1 var(--cond);letter-spacing:.2em;text-transform:uppercase;color:var(--fj)}
+#flyerFoot{margin:2px 0;font:700 12px/1.45 var(--cond);letter-spacing:.14em;text-transform:uppercase;color:rgba(255,255,255,.72);text-align:center}
+@media (max-width:560px){#deadStats{grid-template-columns:repeat(2,1fr)}}
 #vignette{position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 45%,rgba(255,30,60,.55) 100%);opacity:0}
 
 #hud{position:fixed;inset:0;pointer-events:none;font-family:var(--cond);color:#fff}
@@ -684,9 +711,12 @@ body.scoped #scope{opacity:1}body.scoped #cross{opacity:0}
 <div id="dead" class="tc tc-over" hidden>
   <div class="tc-dim"></div>
   <div class="tc-box">
+    <div id="flyerBand" hidden><b>Block party</b><span id="flyerWhere"></span></div>
     <div class="tc-eye" id="deadEye">The block fell</div>
     <h2 class="tc-title big" id="deadTitle">Wave 1</h2>
     <p class="tc-desc" id="deadText"></p>
+    <div id="deadStats" hidden></div>
+    <p id="flyerFoot" hidden></p>
     <nav class="tc-list">
       <button class="mi sel" id="again"><span>Run it back</span><i></i></button>
       <button class="mi" id="switchMode"><span>Run the convoy</span><i></i></button>
@@ -2889,6 +2919,7 @@ function initMusic() {
 }
 function musicTarget(k) {
   const v = settings.music ?? .6;
+  if (PARTY.on) return k === 'game' ? v : 0;
   if (k === 'menu') return state === 'menu' || state === 'dead' ? v : 0;
   return state === 'play' ? v : state === 'paused' ? v * .35 : 0;
 }
@@ -5122,6 +5153,8 @@ const _cq = new THREE.Quaternion();
 function cineStart() { CINE.t = 0; }
 function updateCamera(dt) {
   updateCameraCore(dt);
+  if (PARTY.on) { partyCam(dt); return; }
+  if (BCINE.on && ship) { bossIntroCam(); return; }
   if (CINE.t >= CINE.dur || (state !== 'play' && state !== 'paused')) return;
   if (state === 'play') CINE.t += dt;
   if (CINE.t > .4 && (inp.fire || inp.aim)) CINE.t = Math.max(CINE.t, CINE.dur * .82);
@@ -5529,8 +5562,7 @@ function startBoss() {
   BOSS.hpMax = bossHP();
   toSpawn = 0; toSpawnG = 0;
   $('bossBar').hidden = false;
-  banner('The mothership', 'It’s coming down on the block!');
-  sfxBoom(30);
+  if (!MP.client && ship) bossIntro(); else { banner('The mothership', 'It’s coming down on the block!'); sfxBoom(30); }
   return true;
 }
 function resetBoss() {
@@ -5582,9 +5614,12 @@ function updateBoss(dt) {
       warBoom(bossTmp.x, bossTmp.y, bossTmp.z, rr(1.2, 2.4)); burst(bossTmp, 30, '#ff8a3a', 16, 1, 3);
     }
     if (BOSS.dying >= 7 && ship.visible) { warBoom(s.x, Math.max(10, s.y), s.z, 7); sfxBoom(25); shake = Math.max(shake, .8); ship.visible = false; }
-    if (BOSS.dying >= 10) { BOSS.dying = 0; if (state === 'play' || state === 'paused') { if (MP.host) MP.st = 'won'; endRun(true); } }
+    // the party starts while the wreck is still coming down
+    if (BOSS.dying >= 7.8 && (state === 'play' || state === 'paused')) { if (MP.host) MP.st = 'won'; endRun(true); }
+    if (BOSS.dying >= 10) BOSS.dying = 0;
     return;
   }
+  if (BCINE.on) return;   // the entrance flies the ship itself and holds the attacks
   const play = SIMP;
   // hover over the block, close enough to shoot, drifting to stay over the player
   const tx = P.pos.x + 42, tz = P.pos.z - 48, ty = BOSS.phase === 2 ? 46 : 58;
@@ -6698,6 +6733,7 @@ function updateExpl(dt) {
 /* ================= game flow ================= */
 function startWave() { wave++; achWave(wave); P.waveHurt = false; if (mode === 'waves' && wave === BOSS_WAVE && startBoss()) return; toSpawn = 3 + Math.floor(wave * 1.5); spawnT = 1; toSpawnG = 3 + wave * 2; spawnTG = 2.5; const c = CREWS[crewKey]; banner(`Wave ${wave}`, c.shout[1] ? `${c.shout[0]} ${c.shout[1]}` : c.shout[0]); }
 function resetGame() {
+  resetCinema(); RUN_T = 0;
   for (const d of drones) scene.remove(d.g); drones.length = 0;
   for (const b of bolts) scene.remove(b.m); bolts.length = 0;
   clearAliens(); resetBoss(); clearFighters(); clearPickups(); clearRockets(); clearNades(); clearPolish(); P.kb.set(0, 0, 0); clearSupply(); resetBuildings(); MP.ents.clear(); P.down = 0; BOSS.net = null; TBEAM.energy = 0; TBEAM.on = 0; hideBeam(TBEAM.B);
@@ -6752,7 +6788,10 @@ function endRun(won) {
   if (MP.client) MP.ended = MP.seenRid;
   $('again').hidden = MP.client; $('switchMode').hidden = MP.on; $('mpWait').hidden = !MP.client;
   if (MP.on) { $('deadText').textContent += MP.host ? ' Run it back to restart the co-op game for everyone.' : ''; }
-  $('dead').hidden = false;
+  const party = won && !cvm && !!rig && !!CLIPS;
+  flyerFill(party);
+  // a win on the block turns into a block party first; the flyer comes up over it
+  if (party) startParty(); else $('dead').hidden = false;
   if (MP.client) menuSelect($('deadQuit'));
 }
 function play(m, r) {
@@ -6944,6 +6983,7 @@ function tick(dt) {
   if (ship) beamMat.uniforms.uTime.value = time;
   duskSkyMat.uniforms.uTime.value = time; domeMat.uniforms.uTime.value = time; gradePass.uniforms.uTime.value = time; stormTick(dt); if (dofPass) { dofPass.enabled = state === 'menu' && FXQ.high; if (dofPass.enabled && rig) dof.target.set(rig.g.position.x, rig.g.position.y + 1.35, rig.g.position.z); } wetPass.uniforms.uTime.value = time;
   if (ship && !BOSS.active && !BOSS.dying) { const so = state === 'menu' ? SHIP_MENU : SHIP_PLAY; ship.rotation.y += dt * .03; ship.position.y = damp(ship.position.y, so[1] + Math.sin(time * .4) * 1.5, .25, dt); ship.position.x = damp(ship.position.x, P.pos.x + so[0], .08, dt); ship.position.z = damp(ship.position.z, P.pos.z + so[2], .08, dt); beamMat.uniforms.uTime.value = time; }
+  updateCinema(dt);
   updateCamera(dt);
   // soft warm fill near the player between muzzle flashes, so the hero and the truck don't go black against the sunset
   if (state !== 'menu' && muzzleLight.intensity < 2.6) { muzzleLight.position.lerpVectors(camera.position, driving ? van.pos : P.pos, .55); muzzleLight.position.y += 2; muzzleLight.intensity = driving ? 5 : 2.6; }
@@ -7527,7 +7567,7 @@ function updateSay(dt) {
   for (const b of SAY.pool) {
     if (b.t <= 0) continue;
     b.t -= dt; const n = b.n;
-    if (b.t <= 0 || !n || !n.g.visible || state !== 'play') { b.t = 0; b.el.classList.remove('on'); continue; }
+    if (b.t <= 0 || !n || !n.g.visible || (state !== 'play' && !PARTY.on)) { b.t = 0; b.el.classList.remove('on'); continue; }
     SAY.v.set(n.pos.x, n.pos.y + 2.1, n.pos.z).project(camera);
     const off = SAY.v.z > 1 || Math.abs(SAY.v.x) > 1.1 || Math.abs(SAY.v.y) > 1.1 || n.pos.distanceTo(P.pos) > 45;
     b.el.style.visibility = off ? 'hidden' : '';
@@ -7636,6 +7676,250 @@ function npcFight(n, dt, dPlayer) {
   // keep out of the player's way
   const pd = Math.hypot(n.pos.x - P.pos.x, n.pos.z - P.pos.z);
   if (pd < 1 && pd > 0) { n.pos.x += (n.pos.x - P.pos.x) / pd * (1 - pd); n.pos.z += (n.pos.z - P.pos.z) / pd * (1 - pd); }
+}
+
+/* ================= cinematics: the mothership comes down on the block, and the block party when it's gone ================= */
+const BCINE = { t: 99, dur: 7.4, on: false, s0: new V3(), tgt: new V3(), dS: new V3(1, 0, 0), perp: new V3(0, 0, 1), npc: null, landed: false, scared: false, titled: false, skip: false };
+const PARTY = { on: false, t: 0, showT: 7.5, fwT: .6, sayT: 1.2, shown: false, ang: 0, p0: new V3(), q0: new THREE.Quaternion() };
+const CMOOD = { k: 0, flash: 0, tint: film.uniforms.get('tint').value };
+const _cv = new V3(), _cv2 = new V3(), _cq2 = new THREE.Quaternion();
+const PARTY_COPY = {
+  liberty: 'DJ on the corner · plates on the grill · bring your own chair',
+  haiti: 'Konpa all night · griyo ak pikliz · pote chèz ou',
+  havana: 'Salsa en la calle · café y pastelitos · trae tu silla',
+};
+(() => {
+  const bars = document.createElement('div'); bars.id = 'cinebars';
+  bars.innerHTML = '<i class="top"></i><i class="bot"></i><div id="cineTitle"></div><div id="cineSkip">Fire or tap to skip</div>';
+  document.body.appendChild(bars);
+})();
+function cineBars(on, title, sub) {
+  document.body.classList.toggle('cine', on);
+  const el = $('cineTitle');
+  if (title !== undefined) { if (title) el.innerHTML = title + (sub ? `<small>${sub}</small>` : ''); el.classList.toggle('on', !!title); }
+  if (!on) el.classList.remove('on');
+}
+// tap, click or Space skips whichever cinematic is running
+function cineSkip() {
+  if (BCINE.on && BCINE.t > .6) BCINE.skip = true;
+  else if (PARTY.on && !PARTY.shown && PARTY.t > 1.2) PARTY.t = PARTY.showT;
+}
+addEventListener('pointerdown', () => { if (BCINE.on || PARTY.on) cineSkip(); }, true);
+addEventListener('keydown', e => { if ((BCINE.on || PARTY.on) && (e.code === 'Space' || e.code === 'Enter')) cineSkip(); });
+
+// ---- the entrance: the sky goes dark and red, the ship drops onto the block, people look up and run ----
+function bossIntro() {
+  if (!ship) return;
+  BCINE.on = true; BCINE.t = 0; BCINE.landed = BCINE.scared = BCINE.titled = BCINE.skip = false; BCINE.npc = null;
+  BCINE.s0.copy(ship.position);
+  BCINE.tgt.set(P.pos.x + 42, 58, P.pos.z - 48);
+  BCINE.dS.set(BCINE.tgt.x - P.pos.x, 0, BCINE.tgt.z - P.pos.z).normalize(); BCINE.perp.set(-BCINE.dS.z, 0, BCINE.dS.x);
+  // turn the hero (and the gameplay camera the shot settles into) toward the ship
+  P.yaw = P.bodyYaw = Math.atan2(-BCINE.dS.x, -BCINE.dS.z);
+  for (const p of BOSS.pods.concat([BOSS.core])) p.mat.emissiveIntensity = 0;
+  cineBars(true, '');
+  sfxBoom(60); tone('sawtooth', 48, 32, 3.2, .22);
+}
+function updateBossIntro(dt) {
+  BCINE.t += dt;
+  const t = BCINE.t, s = ship.position;
+  if (BCINE.skip || ((inp.fire || inp.aim) && t > .6)) { BCINE.skip = false; if (t < BCINE.dur - 1.1) BCINE.t = BCINE.dur - 1.1; }
+  // the descent: a slow fall that brakes hard over the block
+  const k = clamp((BCINE.t - .3) / 4.2, 0, 1), e = 1 - Math.pow(1 - k, 3);
+  s.x = lerp(BCINE.s0.x, BCINE.tgt.x, e); s.z = lerp(BCINE.s0.z, BCINE.tgt.z, e);
+  s.y = lerp(BCINE.s0.y + 40, BCINE.tgt.y, e) + Math.sin(time * .5) * 1.4 * e;
+  ship.rotation.y += dt * (.35 - .25 * e);
+  const glow = clamp((BCINE.t - 3) / 1.6, 0, 1);
+  for (const p of BOSS.pods.concat([BOSS.core])) if (p.alive) p.mat.emissiveIntensity = glow * (2 + Math.sin(time * 6 + p.r) * .6);
+  if (!BCINE.scared && BCINE.t > 2.1) {
+    BCINE.scared = true;
+    const g = new V3(s.x, 0, s.z), L = NB_LINES.scared[crewKey] || NB_LINES.scared.liberty; let said = 0;
+    const cand = NPC.list.filter(n => n.home && n.g.visible && !n.fixed && !n.helper && Math.hypot(n.pos.x - P.pos.x, n.pos.z - P.pos.z) < 90)
+      .sort((a, b) => a.pos.distanceTo(P.pos) - b.pos.distanceTo(P.pos));
+    BCINE.npc = cand.find(n => n.pos.distanceTo(P.pos) < 55) || null;
+    for (const n of cand) { npcFlee(n, g); n.calm = 10; if (said < 2 && (n === BCINE.npc || Math.random() < .3)) { npcSay(n, pick(L), 2.2); said++; } }
+  }
+  if (!BCINE.landed && k >= 1) { BCINE.landed = true; sfxBoom(12); shake = Math.max(shake, .75); CMOOD.flash = .55; }
+  if (!BCINE.titled && BCINE.t > 4.5) { BCINE.titled = true; cineBars(true, 'The mothership', 'It’s coming down on the block'); }
+  if (BCINE.t >= BCINE.dur) {
+    BCINE.on = false; cineBars(false);
+    s.copy(BCINE.tgt); shake = Math.max(shake, .2);
+    banner('Take it down', 'Shoot the red pods');
+  }
+}
+function bossIntroCam() {
+  const t = BCINE.t, s = ship.position, F = P.pos, dS = BCINE.dS, pr = BCINE.perp;
+  const endPos = camera.position.clone(), endQ = camera.quaternion.clone(), endFov = camera.fov;
+  let fov = 60;
+  if (t < 2.4) {
+    // under the hero's shoulder, looking up as it comes out of the clouds
+    const u = t / 2.4, back = lerp(3.6, 2.9, u);
+    camera.position.set(F.x - dS.x * back + pr.x * 1.15, F.y + .7, F.z - dS.z * back + pr.z * 1.15);
+    camera.lookAt(lerp(F.x, s.x, .9), lerp(F.y + 2, s.y, .82), lerp(F.z, s.z, .9)); fov = lerp(62, 56, u);
+  } else if (t < 4.6 && BCINE.npc && BCINE.npc.g.visible) {
+    // a neighbor looks up and runs toward us, the ship filling the sky behind them
+    const n = BCINE.npc, aw = _cv.set(n.pos.x - s.x, 0, n.pos.z - s.z).normalize(), side = _cv2.set(-aw.z, 0, aw.x);
+    camera.position.set(n.pos.x + aw.x * 4.2 + side.x * 1.5, .9, n.pos.z + aw.z * 4.2 + side.z * 1.5);
+    camera.lookAt(lerp(n.pos.x, s.x, .03), 3.4, lerp(n.pos.z, s.z, .03)); fov = 72;
+  } else if (t < 4.6) {
+    // nobody close by: a low street shot across the block
+    camera.position.set(F.x + pr.x * 11 - dS.x * 4, 1.6, F.z + pr.z * 11 - dS.z * 4);
+    camera.lookAt(lerp(F.x, s.x, .5), lerp(1.5, s.y, .5), lerp(F.z, s.z, .5)); fov = 62;
+  } else {
+    // wide crane over the block as it settles, then down into the usual camera
+    const u = clamp((t - 4.6) / (BCINE.dur - 4.6), 0, 1), h = lerp(18, 26, u), bk = lerp(52, 46, u);
+    camera.position.set(F.x - dS.x * bk + pr.x * 14, F.y + h, F.z - dS.z * bk + pr.z * 14);
+    camera.lookAt(lerp(F.x, s.x, .5), lerp(F.y + 2, s.y, .45), lerp(F.z, s.z, .5)); fov = 60;
+    const b = clamp((u - .62) / .38, 0, 1), bb = b * b * (3 - 2 * b);
+    if (bb > 0) { camera.position.lerp(endPos, bb); _cq2.copy(camera.quaternion).slerp(endQ, bb); camera.quaternion.copy(_cq2); fov = lerp(fov, endFov, bb); }
+  }
+  camera.fov = fov; camera.updateProjectionMatrix();
+}
+
+// ---- the block party: the crew song, everyone dancing in the street, fireworks, then the flyer ----
+function startParty() {
+  if (PARTY.on || !rig) return;
+  PARTY.on = true; PARTY.t = 0; PARTY.r = 0; PARTY.shown = false;
+  PARTY.obs = []; const near = (x, z) => Math.hypot(x - P.pos.x, z - P.pos.z) < 16;
+  for (const ch of mapData.poles || []) for (const [x, z] of ch) if (near(x, z)) PARTY.obs.push([x, z, .55]);
+  for (const [x, z] of mapData.trees || []) if (near(x, z)) PARTY.obs.push([x, z, 2.2]);
+  for (let i = 0; i < (mapData.palms || []).length; i += 2) { const x = mapData.palms[i] / 2, z = mapData.palms[i + 1] / 2; if (near(x, z)) PARTY.obs.push([x, z, .5]); } PARTY.fwT = .5; PARTY.sayT = 1.4;
+  PARTY.p0.copy(camera.position); PARTY.q0.copy(camera.quaternion);
+  PARTY.ang = Math.atan2(camera.position.x - P.pos.x, camera.position.z - P.pos.z);
+  cineBars(true, `${CREWS[crewKey].name} held`, 'Block party tonight');
+  // the hero puts the gun away and dances
+  rig.party = true;
+  if (rig.bones.hand_r) for (const c of rig.bones.hand_r.children) c.visible = false;
+  const d = rig.mixer.clipAction(CLIPS.Dance_Loop.full); d.reset().setEffectiveWeight(1).fadeIn(.5).play();
+  for (const a of Object.values(rig.A || {})) if (a !== d) a.fadeOut(.5);
+  for (const a of Object.values(rig.acts || {})) if (a !== d) a.fadeOut(.5);
+  // the neighborhood song from the top
+  const m = MUSIC.tracks.game;
+  if (m) { MUSIC.leg = 0; const want = musicLegSrc(); if (!m.el.src.endsWith(want)) m.el.src = want; else try { m.el.currentTime = 0; } catch (e) {} m.el.play().catch(() => {}); }
+  npcParty();
+}
+function npcParty() {
+  const px = P.pos.x, pz = P.pos.z; let i = 0;
+  for (const n of NPC.list) {
+    if (n.fixed) { if (n.g.visible) npcPlay(n, 'Sitting_Talking_Loop', .4); continue; }
+    if (n.bat) npcDropBat(n);
+    n.helper = false; if (n.chair) { scene.remove(n.chair); n.chair = null; }
+    let x = 0, z = 0, ok = false;
+    for (let k = 0; k < 12 && !ok; k++) { const a = i * 2.399 + k * .61, r = 3 + (i % 4) * 1.5 + rr(-.3, .3); x = px + Math.sin(a) * r; z = pz + Math.cos(a) * r; ok = freeSpot(x, z, .45); }
+    if (!ok) continue;
+    i++;
+    if (!n.home) n.home = { x, z, yaw: 0, kind: 'talk' };
+    const far = !n.g.visible || Math.hypot(n.pos.x - px, n.pos.z - pz) > 30;
+    n.cheerT = 1e9; n.sayT = 0; n.cur = null; n.pos.y = 0;
+    if (far) { n.pos.set(x, 0, z); n.g.position.copy(n.pos); n.g.visible = true; n.state = 'cheer'; n.t = 1e9; npcPlay(n, Math.random() < .78 ? 'Dance_Loop' : 'Idle_Talking_Loop', 0); }
+    else { n.target = new V3(x, 0, z); n.state = 'cheerGo'; n.t = 10; npcPlay(n, 'Jog_Fwd_Loop', .3); }
+  }
+}
+// fireworks: a few pooled point clouds with big soft sprites, bright enough for the bloom to catch
+const FW = { list: [], tex: (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(.25, 'rgba(255,255,255,.8)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })() };
+function fwBurst(p, color) {
+  let f = FW.list.find(x => x.t >= x.life);
+  if (!f) {
+    if (FW.list.length >= (TOUCH ? 4 : 7)) return;
+    const n = TOUCH ? 70 : 110, g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+    const m = new THREE.PointsMaterial({ size: 1.5, map: FW.tex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+    const pts = new THREE.Points(g, m); pts.frustumCulled = false; scene.add(pts);
+    f = { pts, g, m, v: new Float32Array(n * 3), n, t: 0, life: 2 }; FW.list.push(f);
+  }
+  f.t = 0; f.life = rr(1.7, 2.3); f.m.color.set(color).multiplyScalar(4); f.m.opacity = 1; f.pts.visible = true;
+  const pos = f.g.attributes.position.array, sp = rr(8, 12);
+  for (let i = 0; i < f.n; i++) {
+    const u = Math.random() * 2 - 1, th = Math.random() * 6.2832, rq = Math.sqrt(1 - u * u), k = sp * (.8 + Math.random() * .3);
+    f.v[i * 3] = rq * Math.cos(th) * k; f.v[i * 3 + 1] = u * k; f.v[i * 3 + 2] = rq * Math.sin(th) * k;
+    pos[i * 3] = p.x; pos[i * 3 + 1] = p.y; pos[i * 3 + 2] = p.z;
+  }
+  f.g.attributes.position.needsUpdate = true;
+}
+function updateFW(dt) {
+  for (const f of FW.list) {
+    if (f.t >= f.life) continue;
+    f.t += dt; const pos = f.g.attributes.position.array, drag = Math.exp(-dt * 1.7), k = f.t / f.life;
+    for (let i = 0; i < f.n * 3; i += 3) { f.v[i] *= drag; f.v[i + 1] = f.v[i + 1] * drag - 5 * dt; f.v[i + 2] *= drag; pos[i] += f.v[i] * dt; pos[i + 1] += f.v[i + 1] * dt; pos[i + 2] += f.v[i + 2] * dt; }
+    f.g.attributes.position.needsUpdate = true;
+    f.m.opacity = clamp(1 - k * k, 0, 1) * (k > .55 ? .75 + .25 * Math.sin(f.t * 40) : 1); f.m.size = 1.5 * (1 - .45 * k);
+    if (f.t >= f.life) f.pts.visible = false;
+  }
+}
+function partyFirework() {
+  // behind the crowd from where the camera is, low enough to sit in frame over the rooftops
+  const a = PARTY.ang + Math.PI + rr(-.75, .75), r = rr(38, 64), cols = [CREWS[crewKey].jersey, CREWS[crewKey].trim, '#ffffff', '#ff4fa8', '#58e6ff'];
+  const p = new V3(P.pos.x + Math.sin(a) * r, rr(13, 24), P.pos.z + Math.cos(a) * r), c = pick(cols);
+  fwBurst(p, c);
+  if (Math.random() < .45) burst(p, TOUCH ? 16 : 30, '#fff3c4', 5, .8, 0);
+  boomLight.position.copy(p); boomLight.color.set(c); boomLight.intensity = Math.max(boomLight.intensity, 60);
+  const d = p.distanceTo(P.pos); setTimeout(() => { tone('triangle', 700, 180, .16, .05); noiseHit(.3, 'lowpass', 1400, 200, .1); }, d * 3);
+}
+function updateParty(dt) {
+  PARTY.t += dt; updateFW(dt);
+  if ((PARTY.fwT -= dt) <= 0) { PARTY.fwT = rr(.45, 1.1); partyFirework(); }
+  if ((PARTY.sayT -= dt) <= 0) {
+    PARTY.sayT = rr(1.3, 2.4);
+    const near = NPC.list.filter(n => n.g.visible && n.state === 'cheer' && n.pos.distanceTo(P.pos) < 14);
+    if (near.length) npcSay(pick(near), pick(NB_LINES.cheer[crewKey] || NB_LINES.cheer.liberty), 2.2);
+  }
+  if (PARTY.t > 3.2 && !PARTY.shown) cineBars(true, '');
+  if (!PARTY.shown && PARTY.t >= PARTY.showT && state === 'dead') {
+    PARTY.shown = true; cineBars(false); document.body.classList.add('partying');
+    $('dead').hidden = false; menuSelect($('again'));
+  }
+  if (state === 'menu' || state === 'play') endParty();
+}
+function partyCam(dt) {
+  const t = PARTY.t, F = P.pos;
+  PARTY.ang += dt * .2;
+  const want = 7.2 + Math.sin(t * .13) * 1.6, h = 1.7 + 2.2 * clamp(t / 10, 0, 1), sx = Math.sin(PARTY.ang), sz = Math.cos(PARTY.ang);
+  // pull in instead of orbiting through a wall
+  let allow = want;
+  for (let d = 1.2; d <= want; d += .5) if (insideSolid(F.x + sx * d, lerp(1.4, h, d / want), F.z + sz * d)) { allow = Math.max(2.4, d - .8); break; }
+  // poles, trunks and low mango canopies have no wall to hit: keep the lens off them too
+  for (const [ox, oz, rad] of PARTY.obs) {
+    const vx = ox - F.x, vz = oz - F.z, along = vx * sx + vz * sz; if (along < .8 || along > allow + rad) continue;
+    if (Math.abs(vx * sz - vz * sx) < rad) allow = Math.max(2.4, Math.min(allow, along - rad - .3));
+  }
+  PARTY.r = damp(PARTY.r || allow, allow, allow < (PARTY.r || allow) ? 14 : 1.5, dt);
+  const r = PARTY.r;
+  _cv.set(F.x + sx * r, F.y + h, F.z + sz * r);
+  camera.position.copy(_cv); camera.lookAt(F.x, F.y + 2.3, F.z);
+  const b = clamp(t / 1.4, 0, 1), bb = b * b * (3 - 2 * b);
+  if (bb < 1) { camera.position.lerpVectors(PARTY.p0, _cv, bb); _cq2.copy(PARTY.q0).slerp(camera.quaternion, bb); camera.quaternion.copy(_cq2); }
+  camera.fov = 54; camera.updateProjectionMatrix();
+}
+function endParty() {
+  if (!PARTY.on) return;
+  PARTY.on = false; cineBars(false); document.body.classList.remove('partying');
+  for (const f of FW.list) { f.t = f.life; f.pts.visible = false; }
+  if (rig && rig.party) setCrew(crewKey);
+}
+// shared per-frame work: the boss mood (darker, redder light while the mothership is overhead) and whichever cinematic is running
+function updateCinema(dt) {
+  if (BCINE.on && ship) updateBossIntro(dt);
+  if (PARTY.on) updateParty(dt);
+  if (state === 'play') RUN_T += dt;
+  CMOOD.k = damp(CMOOD.k, (BOSS.active || BCINE.on) && state !== 'menu' ? 1 : 0, BOSS.active || BCINE.on ? 1.2 : .6, dt);
+  CMOOD.flash = Math.max(0, CMOOD.flash - dt * 1.6);
+  const k = CMOOD.k, f = CMOOD.flash;
+  CMOOD.tint.set(lerp(1, .8, k) + f, lerp(1, .66, k) + f * .8, lerp(1, .7, k) + f * .7);
+}
+function resetCinema() {
+  BCINE.on = false; BCINE.t = 99; cineBars(false); endParty();
+}
+let RUN_T = 0;
+function flyerFill(on) {
+  const d = $('dead'), c = CREWS[crewKey];
+  d.classList.toggle('flyer', on); $('flyerBand').hidden = $('deadStats').hidden = $('flyerFoot').hidden = !on;
+  if (!on) return;
+  const lum = col(c.jersey).getHSL({}).l, dark = lum > .55;
+  d.style.setProperty('--fj', c.jersey); d.style.setProperty('--ft', c.trim); d.style.setProperty('--fx', dark ? '#141416' : '#ffffff');
+  $('flyerWhere').textContent = 'Tonight · ' + (DISTRICT_LABEL[crewKey] || '').split(',')[0].split('·')[0].trim();
+  const mm = Math.floor(RUN_T / 60), ss = String(Math.floor(RUN_T % 60)).padStart(2, '0');
+  $('deadStats').innerHTML = [[wave, 'Waves held'], [kills, 'Aliens down'], [score.toLocaleString(), 'Points'], [`${mm}:${ss}`, 'Run time']].map(([v, l]) => `<div><b>${v}</b><small>${l}</small></div>`).join('');
+  $('flyerFoot').textContent = PARTY_COPY[crewKey] || PARTY_COPY.liberty;
 }
 
 /* ================= assets: HDR skies and PBR surfaces ================= */
@@ -8091,7 +8375,7 @@ buildLoadout();
   const boot = () => { menu.classList.add('boot'); clearTimeout(boot.t); boot.t = setTimeout(() => menu.classList.remove('boot'), 1400); };
   new MutationObserver(() => { if (!menu.hidden) boot(); }).observe(menu, { attributes: true, attributeFilter: ['hidden'] }); boot();
 }
-window.__tc = { NPCX: { cheer: b => npcCheer(b), blast: (x, z, k) => npcBlast(x, z, k), recruit: () => npcRecruit(true), porches: () => PORCH_SPOTS.length, spawnAlien: (b, x, z) => spawnAlien(b, x, z) }, initAudio: () => initAudio(), setCrew: k => setCrew(k), MUSIC, muralMat, FXQ, buildPost: () => buildPost(), get godrays() { return godrays; }, applyMood: k => applyMood(k), MOODS, sun, get hbao() { return hbao; }, film, bloomFx, wetEffect, composer, THREE, nadeMesh, LOAD, setLoad: (s, k) => setLoad(s, k), NADES, FIREZ, ARC, throwNade: () => throwNade(), applyLoadout: () => applyLoadout(), PUFF, CASE, DECAL, DEBRIS, puff: (x, y, z, o) => puff(x, y, z, o), decal: (x, z, s, k) => decal(x, z, s, k), debris: (...a) => debris(...a), get camera() { return camera; }, WPN, GUNS, ROCKETS, nextWeapon: () => nextWeapon(), pickupWeapon: k => pickupWeapon(k), get rig() { return rig; }, SCOPE, CINE, netHit: (a, d) => netHit(a, d), CITY, cityStart: r => cityStart(r), SFX, AMB, mpQuick: () => mpQuick(), mpHit: (i, d) => mpHit(i, d), REC, achUnlock: k => achUnlock(k), MP, mpHost: () => mpHost(), mpJoin: (c, k) => mpJoin(c, k), GP, get mode() { return mode; }, V3, LASER, TBEAM, SWARM, inp, fireLaser: (a, b, c, o) => fireLaser(a, b, c, o), dropLoot: (p, k) => dropLoot(p, k), collectLoot: k => collectLoot(k), boomFX: (x, y, z, s, k) => boomFX(x, y, z, s, k), freeSpot: (x, z, r) => freeSpot(x, z, r), rayClear: (x, z, ex, ez) => { const o = new V3(x, 2, z), d = new V3(ex - x, 0, ez - z), L = d.length(); d.divideScalar(L); return rayWorld(o, d, L, false).t >= L - 6; }, DEST, CARS, smashCar: (c, d, s) => smashCar(c, d, s), NPC, FIGHT, PICK, SUPPLY, aliens, drones, get van() { return van; }, MUSIC, initAudio: () => initAudio(), MURALS, endRun: w => endRun(w), wetPass, MENU_CAM, get time() { return time; }, freeze: v => { FROZEN = v; clock.getDelta(); }, sim: (sec, st = 1 / 30) => { for (let t = 0; t < sec; t += st) tick(st); }, render: () => composer.render(), tick, play: (m, r) => play(m, r), dtMax: v => { DT_MAX = v; }, lockPR: v => { prLock = 1; pr = v; renderer.setPixelRatio(pr); composer.setSize(innerWidth, innerHeight, false); }, P, setCrew, applyMood, get state() { return state; }, get score() { return score; }, killAlien: a => killAlien(a, false), killDrone: d => killDrone(d, drones.indexOf(d)) };
+window.__tc = { CINEX: { boss: () => { for (const x of aliens.slice()) killAlien(x, false); toSpawn = toSpawnG = 0; wave = BOSS_WAVE; return startBoss(); }, win: () => bossDefeated(), BCINE, PARTY, BOSS }, NPCX: { cheer: b => npcCheer(b), blast: (x, z, k) => npcBlast(x, z, k), recruit: () => npcRecruit(true), porches: () => PORCH_SPOTS.length, spawnAlien: (b, x, z) => spawnAlien(b, x, z) }, initAudio: () => initAudio(), setCrew: k => setCrew(k), MUSIC, muralMat, FXQ, buildPost: () => buildPost(), get godrays() { return godrays; }, applyMood: k => applyMood(k), MOODS, sun, get hbao() { return hbao; }, film, bloomFx, wetEffect, composer, THREE, nadeMesh, LOAD, setLoad: (s, k) => setLoad(s, k), NADES, FIREZ, ARC, throwNade: () => throwNade(), applyLoadout: () => applyLoadout(), PUFF, CASE, DECAL, DEBRIS, puff: (x, y, z, o) => puff(x, y, z, o), decal: (x, z, s, k) => decal(x, z, s, k), debris: (...a) => debris(...a), get camera() { return camera; }, WPN, GUNS, ROCKETS, nextWeapon: () => nextWeapon(), pickupWeapon: k => pickupWeapon(k), get rig() { return rig; }, SCOPE, CINE, netHit: (a, d) => netHit(a, d), CITY, cityStart: r => cityStart(r), SFX, AMB, mpQuick: () => mpQuick(), mpHit: (i, d) => mpHit(i, d), REC, achUnlock: k => achUnlock(k), MP, mpHost: () => mpHost(), mpJoin: (c, k) => mpJoin(c, k), GP, get mode() { return mode; }, V3, LASER, TBEAM, SWARM, inp, fireLaser: (a, b, c, o) => fireLaser(a, b, c, o), dropLoot: (p, k) => dropLoot(p, k), collectLoot: k => collectLoot(k), boomFX: (x, y, z, s, k) => boomFX(x, y, z, s, k), freeSpot: (x, z, r) => freeSpot(x, z, r), rayClear: (x, z, ex, ez) => { const o = new V3(x, 2, z), d = new V3(ex - x, 0, ez - z), L = d.length(); d.divideScalar(L); return rayWorld(o, d, L, false).t >= L - 6; }, DEST, CARS, smashCar: (c, d, s) => smashCar(c, d, s), NPC, FIGHT, PICK, SUPPLY, aliens, drones, get van() { return van; }, MUSIC, initAudio: () => initAudio(), MURALS, endRun: w => endRun(w), wetPass, MENU_CAM, get time() { return time; }, freeze: v => { FROZEN = v; clock.getDelta(); }, sim: (sec, st = 1 / 30) => { for (let t = 0; t < sec; t += st) tick(st); }, render: () => composer.render(), tick, play: (m, r) => play(m, r), dtMax: v => { DT_MAX = v; }, lockPR: v => { prLock = 1; pr = v; renderer.setPixelRatio(pr); composer.setSize(innerWidth, innerHeight, false); }, P, setCrew, applyMood, get state() { return state; }, get score() { return score; }, killAlien: a => killAlien(a, false), killDrone: d => killDrone(d, drones.indexOf(d)) };
 $('play').disabled = false; $('playLbl').textContent = 'Hold the block'; $('miConvoy').disabled = false;
 menuSelect($('play'));
 </script>
