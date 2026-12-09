@@ -646,6 +646,7 @@ body.scoped #scope{opacity:1}body.scoped #cross{opacity:0}
     <div id="setHome">
       <div class="settings" id="settings">
         <label class="set" for="sens"><span>Look speed</span><input type="range" id="sens" min="0.5" max="2.5" step="0.1" value="1"><output id="sensOut">1.0×</output></label>
+        <label class="set" for="gfx"><span>Effects</span><select id="gfx"><option value="cinematic">Cinematic</option><option value="fast">Fast</option></select></label>
         <label class="set" for="mood"><span>Time of day</span><select id="mood"><option value="dusk">Invasion dusk</option><option value="sunset">Sunset</option><option value="afternoon">Afternoon</option><option value="midday">Midday</option><option value="overcast">Overcast</option></select></label>
         <label class="set" for="musicVol"><span>Music</span><input type="range" id="musicVol" min="0" max="1" step="0.05" value="0.6"><output id="musicOut">60%</output></label>
         <label class="set tog" for="assist"><span>Aim assist</span><input type="checkbox" id="assist"></label>
@@ -709,11 +710,7 @@ body.scoped #scope{opacity:1}body.scoped #cross{opacity:0}
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import * as FX from './net/fx.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
@@ -743,115 +740,12 @@ renderer.toneMappingExposure = 0.62;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 $('game').appendChild(renderer.domElement);
-const ANISO = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+const ANISO = Math.min(TOUCH ? 8 : 16, renderer.capabilities.getMaxAnisotropy());
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(68, innerWidth / innerHeight, 0.1, 2500);
 
-const rt = new THREE.WebGLRenderTarget(innerWidth * pr, innerHeight * pr, { type: THREE.HalfFloatType, samples: TOUCH ? 2 : 4 });
-const composer = new EffectComposer(renderer, rt);
-composer.setPixelRatio(pr);
-composer.setSize(innerWidth, innerHeight);
-composer.addPass(new RenderPass(scene, camera));
-const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.42, 0.55, 0.9);
-composer.addPass(bloom);
-composer.addPass(new OutputPass());
-
-// Wet streets: rain-slick asphalt that mirrors the fires, beams and sky. Desktop ray-marches the depth buffer;
-// phones get the cheap version (darkened puddles reflecting a sky gradient).
-for (const t of [composer.renderTarget1, composer.renderTarget2]) t.depthTexture = new THREE.DepthTexture(t.width, t.height);
-const SSR_STEPS = TOUCH ? 0 : 28;
-const wetPass = new ShaderPass({
-  defines: { STEPS: SSR_STEPS },
-  uniforms: { tDiffuse: { value: null }, tDepth: { value: null }, proj: { value: new THREE.Matrix4() }, invProj: { value: new THREE.Matrix4() }, view: { value: new THREE.Matrix4() }, camWorld: { value: new THREE.Matrix4() },
-    camPos: { value: new V3() }, dbg: { value: 0 }, near: { value: .1 }, far: { value: 2500 }, skyLo: { value: new THREE.Color(.9, .32, .38) }, skyHi: { value: new THREE.Color(.16, .06, .3) }, wet: { value: 1 }, uTime: { value: 0 } },
-  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: `#include <packing>
-    uniform sampler2D tDiffuse, tDepth; uniform mat4 proj, invProj, view, camWorld; uniform vec3 camPos, skyLo, skyHi; uniform float near, far, wet, uTime, dbg; varying vec2 vUv;
-    float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
-    float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
-    vec3 worldAt(vec2 uv, float d){ vec4 v = invProj * vec4(uv * 2. - 1., d * 2. - 1., 1.); v /= v.w; return (camWorld * v).xyz; }
-    void main(){
-      vec4 base = texture2D(tDiffuse, vUv);
-      // safety net: a single NaN/Inf pixel from any shader on any GPU would otherwise be smeared into a black block by the bloom
-      if (any(isnan(base)) || any(isinf(base))) base = vec4(0., 0., 0., 1.);
-      base.rgb = min(base.rgb, vec3(600.));
-      float d = texture2D(tDepth, vUv).x;
-      float mark = base.a; base.a = 1.;
-      if (d >= .99999 || wet <= 0.) { gl_FragColor = vec4(base.rgb, 1.); return; }
-      vec3 wp = worldAt(vUv, d);
-      vec3 n = normalize(cross(dFdx(wp), dFdy(wp)));
-      if (wp.y > .32 || abs(n.y) < .9) { gl_FragColor = base; return; }
-      float dist = length(wp - camPos);
-      // puddles: a big soft noise for pools plus a fine one so even the "dry" asphalt keeps a damp sheen
-      float pool = vn(wp.xz * .09) * .65 + vn(wp.xz * .31) * .35;
-      float puddle = smoothstep(.42, .62, pool);
-      float asphalt = mark < .45 ? 1. : mark < .8 ? .5 : 0.;
-      float wetness = mix(.35, 1., puddle) * asphalt * wet * (1. - smoothstep(60., 140., dist));
-      if (wetness < .01) { gl_FragColor = base; return; }
-      vec3 V = normalize(wp - camPos);
-      vec2 rip = (vec2(vn(wp.xz * 2.1 + uTime * .7), vn(wp.zx * 2.3 - uTime * .6)) - .5) * mix(.05, .012, puddle);
-      vec3 R = normalize(reflect(V, vec3(0., 1., 0.)) + vec3(rip.x, 0., rip.y));
-      float fres = .06 + .94 * pow(1. - clamp(-V.y, 0., 1.), 5.);
-      vec3 refl = mix(skyLo, skyHi, smoothstep(.0, .5, R.y)) * .55;
-      float hit = 0.;
-#if STEPS > 0
-      float t = .25, stepL = .35;
-      vec2 huv = vec2(0.);
-      for (int i = 0; i < STEPS; i++) {
-        vec3 p = wp + R * t;
-        vec4 c = proj * view * vec4(p, 1.); if (c.w < .05) break;
-        vec2 uv = c.xy / c.w * .5 + .5;
-        if (uv.x < 0. || uv.x > 1. || uv.y < 0. || uv.y > 1.) break;
-        float sz = perspectiveDepthToViewZ(texture2D(tDepth, uv).x, near, far), rz = -c.w;
-        float th = .6 + t * .06;
-        if (rz < sz && sz - rz < th) { huv = uv; hit = 1.; break; }
-        t += stepL; stepL *= 1.16;
-      }
-      if (hit > 0.) {
-        vec2 e = smoothstep(0., .12, huv) * (1. - smoothstep(.88, 1., huv));
-        hit = e.x * e.y * (1. - smoothstep(25., 70., t));
-        refl = mix(refl, texture2D(tDiffuse, huv).rgb, hit);
-      }
-#endif
-      vec3 c = base.rgb * mix(1., .55, wetness);
-      c += refl * fres * wetness * mix(.7, 1.25, puddle);
-      c = any(isnan(c)) ? base.rgb : clamp(c, 0., 600.);
-      gl_FragColor = vec4(c, 1.);
-    }`,
-});
-wetPass.render = function (rend, writeBuffer, readBuffer, dt, mask) {
-  const u = this.uniforms; u.tDepth.value = readBuffer.depthTexture;
-  u.proj.value.copy(camera.projectionMatrix); u.invProj.value.copy(camera.projectionMatrixInverse); u.view.value.copy(camera.matrixWorldInverse); u.camWorld.value.copy(camera.matrixWorld);
-  u.camPos.value.copy(camera.position); u.near.value = camera.near; u.far.value = camera.far;
-  ShaderPass.prototype.render.call(this, rend, writeBuffer, readBuffer, dt, mask);
-};
-composer.insertPass(wetPass, 1);
-// Final grade: punchier contrast, warm highlights / violet shadows, soft vignette, a touch of lens fringing and film grain
-const gradePass = new ShaderPass({
-  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, res: { value: new THREE.Vector2(innerWidth, innerHeight) } },
-  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: `uniform sampler2D tDiffuse; uniform float uTime; uniform vec2 res; varying vec2 vUv;
-    void main(){
-      vec2 d = vUv - .5; float r2 = dot(d, d), ca = .006 * r2;
-      vec3 c = vec3(texture2D(tDiffuse, vUv + d * ca).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - d * ca).b);
-      float l = dot(c, vec3(.2126, .7152, .0722));
-      c = mix(vec3(l), c, 1.16);
-      c = (c - .5) * 1.07 + .5;
-      c += vec3(.035, .0, .07) * (1. - smoothstep(.0, .45, l));
-      c *= mix(vec3(1.), vec3(1.05, 1.0, .93), smoothstep(.45, 1., l));
-      c *= 1. - r2 * .62;
-      float n = fract(sin(dot(floor(vUv * res) + fract(uTime) * 97., vec2(12.9898, 78.233))) * 43758.5453);
-      c += (n - .5) * .03;
-      gl_FragColor = vec4(clamp(c, 0., 1.), 1.);
-    }`,
-});
-composer.addPass(gradePass);
-
-addEventListener('resize', () => {
-  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
-  renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); gradePass.uniforms.res.value.set(innerWidth, innerHeight);
-});
+/* post chain is built once the sun light exists (see buildPost below the lights) */
 
 /* ================= sky, sun, fog ================= */
 const sunDir = new V3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - 8.5), THREE.MathUtils.degToRad(-80));
@@ -874,6 +768,180 @@ Object.assign(sun.shadow.camera, { left: -48, right: 48, top: 48, bottom: -48, n
 sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.05;
 scene.add(sun, sun.target);
 const hemi = new THREE.HemisphereLight(0xffcfb0, 0x2a1d2e, 0.5); scene.add(hemi);
+// ---- Post: a film-lens chain on pmndrs postprocessing ----
+// scene (MSAA, HDR) → wet streets → volumetric sun shafts (three-good-godrays) → SSAO contact shadows
+// → mip bloom → film: exposure, halation, lens fringing, filmic curve, grade, vignette, grain.  Phones skip the heavy parts.
+const FXQ = { high: !TOUCH };
+const composer = new FX.EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType, multisampling: TOUCH ? 0 : 4 });
+composer.setSize(innerWidth, innerHeight, false);
+const renderPass = new FX.RenderPass(scene, camera); composer.addPass(renderPass);
+
+// Wet streets: rain-slick asphalt that mirrors the fires, beams and sky. Desktop ray-marches the depth buffer;
+// phones get the cheap version (darkened puddles reflecting a sky gradient).
+const SSR_STEPS = TOUCH ? 0 : 32;
+class WetEffect extends FX.Effect {
+  constructor() {
+    super('WetEffect', `
+    uniform mat4 proj, invProj, view, camWorld; uniform vec3 camPos, skyLo, skyHi; uniform float wet, uTime;
+    float wh21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+    float wvn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(wh21(i), wh21(i + vec2(1, 0)), f.x), mix(wh21(i + vec2(0, 1)), wh21(i + vec2(1, 1)), f.x), f.y); }
+    vec3 worldAt(vec2 uv, float d){ vec4 v = invProj * vec4(uv * 2. - 1., d * 2. - 1., 1.); v /= v.w; return (camWorld * v).xyz; }
+    void mainImage(const in vec4 inputColor, const in vec2 uv, const in float depth, out vec4 outputColor){
+      vec4 base = inputColor;
+      // safety net: one NaN/Inf pixel from any shader would otherwise be smeared into a black block by the bloom
+      if (any(isnan(base)) || any(isinf(base))) base = vec4(0., 0., 0., 1.);
+      base.rgb = min(base.rgb, vec3(600.));
+      float mark = base.a; base.a = 1.;
+      if (depth >= .99999 || wet <= 0.) { outputColor = base; return; }
+      vec3 wp = worldAt(uv, depth);
+      vec3 n = normalize(cross(dFdx(wp), dFdy(wp)));
+      if (wp.y > .32 || abs(n.y) < .9) { outputColor = base; return; }
+      float dist = length(wp - camPos);
+      float pool = wvn(wp.xz * .09) * .65 + wvn(wp.xz * .31) * .35;
+      float puddle = smoothstep(.40, .58, pool);
+      float asphalt = mark < .45 ? 1. : mark < .8 ? .5 : 0.;
+      float wetness = mix(.4, 1., puddle) * asphalt * wet * (1. - smoothstep(70., 160., dist));
+      if (wetness < .01) { outputColor = base; return; }
+      vec3 V = normalize(wp - camPos);
+      vec2 rip = (vec2(wvn(wp.xz * 2.1 + uTime * .7), wvn(wp.zx * 2.3 - uTime * .6)) - .5) * mix(.045, .008, puddle);
+      vec3 R = normalize(reflect(V, vec3(0., 1., 0.)) + vec3(rip.x, 0., rip.y));
+      float fres = .05 + .95 * pow(1. - clamp(-V.y, 0., 1.), 5.);
+      vec3 refl = mix(skyLo, skyHi, smoothstep(.0, .5, R.y)) * .55;
+      float hit = 0.;
+#if STEPS > 0
+      float t = .25, stepL = .3;
+      vec2 huv = vec2(0.);
+      for (int i = 0; i < STEPS; i++) {
+        vec3 p = wp + R * t;
+        vec4 c = proj * view * vec4(p, 1.); if (c.w < .05) break;
+        vec2 su = c.xy / c.w * .5 + .5;
+        if (su.x < 0. || su.x > 1. || su.y < 0. || su.y > 1.) break;
+        float sz = getViewZ(readDepth(su)), rz = -c.w;
+        float th = .6 + t * .06;
+        if (rz < sz && sz - rz < th) { huv = su; hit = 1.; break; }
+        t += stepL; stepL *= 1.15;
+      }
+      if (hit > 0.) {
+        vec2 e = smoothstep(0., .1, huv) * (1. - smoothstep(.9, 1., huv));
+        hit = e.x * e.y * (1. - smoothstep(30., 80., t));
+        refl = mix(refl, min(texture2D(inputBuffer, huv).rgb, vec3(60.)), hit);
+      }
+#endif
+      // wet asphalt is darker and almost mirror-like in the pools
+      vec3 c = base.rgb * mix(1., .55, wetness);
+      c += refl * fres * wetness * mix(.9, 2.1, puddle);
+      c = any(isnan(c)) ? base.rgb : clamp(c, 0., 600.);
+      outputColor = vec4(c, 1.);
+    }`, {
+      attributes: FX.EffectAttribute.DEPTH,
+      defines: new Map([['STEPS', String(SSR_STEPS)]]),
+      uniforms: new Map([['proj', new THREE.Uniform(new THREE.Matrix4())], ['invProj', new THREE.Uniform(new THREE.Matrix4())], ['view', new THREE.Uniform(new THREE.Matrix4())], ['camWorld', new THREE.Uniform(new THREE.Matrix4())],
+        ['camPos', new THREE.Uniform(new V3())], ['skyLo', new THREE.Uniform(new THREE.Color(.9, .32, .38))], ['skyHi', new THREE.Uniform(new THREE.Color(.16, .06, .3))], ['wet', new THREE.Uniform(1)], ['uTime', new THREE.Uniform(0)]]),
+    });
+  }
+  update() {
+    const u = this.uniforms;
+    u.get('proj').value.copy(camera.projectionMatrix); u.get('invProj').value.copy(camera.projectionMatrixInverse); u.get('view').value.copy(camera.matrixWorldInverse);
+    u.get('camWorld').value.copy(camera.matrixWorld); u.get('camPos').value.copy(camera.position);
+  }
+}
+const wetEffect = new WetEffect();
+const wetPass = { uniforms: Object.fromEntries(wetEffect.uniforms) };
+composer.addPass(new FX.EffectPass(camera, wetEffect));
+
+// Volumetric sun shafts through the buildings, palms and the mothership: ray-marched against the sun's shadow map
+let godrays = null;
+
+// Contact shadows where things meet the ground and walls
+let hbao = null, normalPass = null;
+
+// Bloom on a mip chain; neon, fires and beams bleed into the haze
+const bloomFx = new FX.BloomEffect({ mipmapBlur: true, intensity: .7, luminanceThreshold: 1.0, luminanceSmoothing: .3, radius: .68, levels: TOUCH ? 6 : 8 });
+const bloom = { set threshold(v) { bloomFx.luminanceMaterial.threshold = v; }, get threshold() { return bloomFx.luminanceMaterial.threshold; } };
+
+// Film: what a cine lens and a print stock do to the light
+class FilmEffect extends FX.Effect {
+  constructor() {
+    super('FilmEffect', `
+    uniform float exposure, uTime, ca, grain, vig, sat, warm, lift; uniform vec3 tint;
+    // ACES fitted (Stephen Hill): the punchy toe and shoulder the street look was built on
+    vec3 aces(vec3 c){ const mat3 I = mat3(.59719, .07600, .02840, .35458, .90834, .13383, .04823, .01566, .83777); const mat3 O = mat3(1.60475, -.10208, -.00327, -.53108, 1.10813, -.07276, -.07367, -.00605, 1.07602);
+      c = I * c; vec3 a = c * (c + .0245786) - .000090537, b = c * (.983729 * c + .4329510) + .238081; return clamp(O * (a / b), 0., 1.); }
+    float gh(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+    float gn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(gh(i), gh(i + vec2(1, 0)), f.x), mix(gh(i + vec2(0, 1)), gh(i + vec2(1, 1)), f.x), f.y); }
+    vec3 toS(vec3 c){ return mix(c * 12.92, 1.055 * pow(c, vec3(1. / 2.4)) - .055, step(.0031308, c)); }
+    vec3 toL(vec3 c){ return mix(c / 12.92, pow((c + .055) / 1.055, vec3(2.4)), step(.04045, c)); }
+    void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor){
+      vec2 d = uv - .5; float r2 = dot(d, d);
+      // lens fringing toward the corners
+      vec2 o = d * ca * r2;
+      vec3 col = vec3(texture2D(inputBuffer, uv + o).r, inputColor.g, texture2D(inputBuffer, uv - o).b);
+      col *= exposure;
+      // halation: the brightest light bleeds red into the emulsion around it
+      float hl = max(max(col.r, col.g), col.b);
+      col += vec3(1., .33, .12) * max(hl - 1.2, 0.) * .07;
+      // highlights lose their colour before they clip
+      float L0 = dot(col, vec3(.2126, .7152, .0722));
+      col = mix(col, vec3(L0), smoothstep(2.5, 9., L0) * .35);
+      col = aces(col);
+      col = toS(clamp(col, 0., 1.));
+      float l = dot(col, vec3(.2126, .7152, .0722));
+      // warm light, cool shadows, never one sepia wash
+      col *= mix(vec3(.98, 1., 1.03), vec3(1. + .045 * warm, 1., 1. - .09 * warm), smoothstep(.12, .7, l));
+      col = mix(col, col * vec3(.88, .97, 1.12), (1. - smoothstep(0., .38, l)) * .7);
+      col = col * (1. - lift) + vec3(.009, .008, .014) * lift / .012;
+      col = mix(col, col * col * (3. - 2. * col), .3);
+      col = mix(vec3(dot(col, vec3(.2126, .7152, .0722))), col, sat);
+      col *= tint;
+      col *= 1. - vig * smoothstep(.12, .75, r2 * 1.9);
+      // film grain: clumped, a fresh pattern every 1/24 s, strongest in the mids
+      float f24 = floor(uTime * 24.);
+      vec2 gp = gl_FragCoord.xy * (1080. / resolution.y) / 1.35 + vec2(gh(vec2(f24, 2.3)), gh(vec2(f24, 7.9))) * 977.;
+      float a = gn(gp) + gn(gp * 1.93 + 17.) * .62 + gn(gp * 3.71 + 51.) * .38;
+      float resp = mix(.35, 1., 4. * l * (1. - l));
+      col += vec3((a - 1.) * 1.35) * grain * resp;
+      outputColor = vec4(toL(clamp(col, 0., 1.)), 1.);
+    }`, {
+      uniforms: new Map([['exposure', new THREE.Uniform(1)], ['uTime', new THREE.Uniform(0)], ['ca', new THREE.Uniform(.011)], ['grain', new THREE.Uniform(.045)], ['vig', new THREE.Uniform(.42)],
+        ['sat', new THREE.Uniform(1.12)], ['warm', new THREE.Uniform(1)], ['lift', new THREE.Uniform(.004)], ['tint', new THREE.Uniform(new THREE.Vector3(1, 1, 1))]]),
+    });
+  }
+}
+const film = new FilmEffect();
+const FILM = { set exposure(v) { film.uniforms.get('exposure').value = v / .6; }, get exposure() { return film.uniforms.get('exposure').value * .6; } };
+const gradePass = { uniforms: { uTime: film.uniforms.get('uTime'), res: { value: new THREE.Vector2() } } };
+wetPass.uniforms.uTime = wetEffect.uniforms.get('uTime');
+let filmPass = null, dof = null, dofPass = null;
+function buildPost() {
+  // (re)assemble everything after the wet pass, for the current quality
+  while (composer.passes.length > 2) { const p = composer.passes[composer.passes.length - 1]; composer.removePass(p); }
+  if (FXQ.high) {
+    if (!godrays) godrays = new FX.GodraysPass(sun, camera, { density: 1 / 380, maxDensity: .28, edgeStrength: 2, edgeRadius: 2, distanceAttenuation: 2, color: new THREE.Color('#ffb27a'), raymarchSteps: 56, blur: true, gammaCorrection: false });
+    composer.addPass(godrays);
+    if (!hbao) {
+      normalPass = new FX.NormalPass(scene, camera, { resolutionScale: .5 });
+      hbao = new FX.SSAOEffect(camera, normalPass.texture, { blendFunction: FX.BlendFunction.MULTIPLY, samples: 12, rings: 4, resolutionScale: .5, depthAwareUpsampling: true,
+        worldDistanceThreshold: 70, worldDistanceFalloff: 15, worldProximityThreshold: .9, worldProximityFalloff: .35, minRadiusScale: .25, luminanceInfluence: .55, radius: .09, intensity: 2.6, bias: .03, fade: .025, color: new THREE.Color('#0a0612') });
+    }
+    composer.addPass(normalPass);
+    composer.addPass(new FX.EffectPass(camera, hbao, bloomFx));
+  } else composer.addPass(new FX.EffectPass(camera, bloomFx));
+  if (TOUCH) composer.addPass(new FX.EffectPass(camera, new FX.SMAAEffect({ preset: FX.SMAAPreset.MEDIUM })));
+  // shallow focus on the hero in the menu, like a lens pulled to the subject
+  if (FXQ.high) {
+    if (!dof) { dof = new FX.DepthOfFieldEffect(camera, { worldFocusDistance: 4, worldFocusRange: 4.5, bokehScale: 1.8, resolutionScale: .5 }); dof.target = new V3(); dofPass = new FX.EffectPass(camera, dof); }
+    composer.addPass(dofPass);
+  }
+  filmPass = new FX.EffectPass(camera, film);
+  composer.addPass(filmPass);
+}
+buildPost();
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight, false);
+});
+
 
 /* ================= canvas textures ================= */
 function tex(w, h, draw, { srgb = true, wrap = true } = {}) {
@@ -1046,7 +1114,7 @@ facadeMat.onBeforeCompile = sh => {
       float gBase = (1.0 - smoothstep(0.0, 0.3, vMapUv.y)) * (0.55 + 0.9 * gBlot);
       float fy = vMapUv.y < 1.0 ? vMapUv.y : fract(vMapUv.y);
       float gStreak = texture(streakMap, vec2(vMapUv.x * 2.3 + vCell.y * 1.9, 0.1 + fy * 0.9)).r * smoothstep(0.35, 1.0, fy);
-      diffuseColor.rgb *= (0.84 + 0.32 * gBlot) * (1.0 - 0.3 * gBase) * (1.0 - 0.3 * gStreak);`)
+      diffuseColor.rgb *= (0.78 + 0.44 * gBlot) * (1.0 - 0.42 * gBase) * (1.0 - 0.45 * gStreak);`)
     .replace('#include <roughnessmap_fragment>', `
       vec4 aDat = textureGrad(roughnessMap, aUv, aDx, aDy);
       float roughnessFactor = roughness * max(aDat.g, 0.05);
@@ -1164,6 +1232,38 @@ function wetMark(m, a) {
   m.onBeforeCompile = (sh, r) => { if (prev) prev.call(m, sh, r); sh.fragmentShader = sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n  gl_FragColor.a = ' + a.toFixed(2) + ';'); };
   const pk = m.customProgramCacheKey.bind(m); m.customProgramCacheKey = () => pk() + '|wet' + a;
 }
+// Ground wear in world space, so no two blocks look alike: oil stains and tyre-darkened lanes, sun-bleached dust,
+// hairline cracks, and grime collecting where pavement meets the kerb. Stains are slicker (lower roughness).
+function grime(m, o) {
+  const prev = m.onBeforeCompile;
+  m.onBeforeCompile = (sh, r) => {
+    if (prev) prev.call(m, sh, r);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vGW;').replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvGW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+varying vec3 vGW;
+float gmH(vec2 p){ p = fract(p * vec2(233.34, 851.73)); p += dot(p, p + 23.45); return fract(p.x * p.y); }
+float gmN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(gmH(i), gmH(i + vec2(1, 0)), f.x), mix(gmH(i + vec2(0, 1)), gmH(i + vec2(1, 1)), f.x), f.y); }
+float gmF(vec2 p){ return gmN(p) * .55 + gmN(p * 2.07 + 13.1) * .3 + gmN(p * 4.3 + 7.7) * .15; }
+float gmStain;`).replace('#include <map_fragment>', `#include <map_fragment>
+{
+  vec2 w = vGW.xz;
+  float big = gmF(w * .03), mid = gmF(w * .16 + 31.), fine = gmN(w * 1.3);
+  gmStain = smoothstep(.56, .78, big * .55 + mid * .45) * ${o.stain.toFixed(2)};
+  float dust = smoothstep(.55, .85, gmF(w * .05 + 71.)) * ${o.dust.toFixed(2)};
+  diffuseColor.rgb *= (.68 + .64 * mid) * (.9 + .2 * fine);
+  diffuseColor.rgb *= mix(1., .42, gmStain);
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.12, 1.07, 1.) + vec3(.035, .03, .025), dust);
+  // hairline cracks: thin dark lines where a slow noise crosses its middle
+  float cn = gmF(w * .22 + 5.), cw = fwidth(cn) * 1.1 + .0015;
+  float crack = (1. - smoothstep(0., cw, abs(cn - .5))) * smoothstep(.45, .7, gmN(w * .05 + 3.)) * ${o.crack.toFixed(2)};
+  diffuseColor.rgb *= 1. - crack * .65;
+}`).replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, roughnessFactor * .45, gmStain);');
+  };
+  const pk = m.customProgramCacheKey.bind(m); m.customProgramCacheKey = () => pk() + '|grime' + o.stain + o.dust + o.crack;
+}
+grime(roadMat, { stain: .85, dust: .35, crack: 1 }); grime(lotMat, { stain: 1, dust: .5, crack: .8 });
+grime(walkMat, { stain: .45, dust: .4, crack: .9 }); grime(curbMat, { stain: .55, dust: .3, crack: .5 });
+grime(parkMat, { stain: .3, dust: .9, crack: 0 }); grime(vergeMat, { stain: .3, dust: .9, crack: 0 });
 wetMark(roadMat, .25); wetMark(lotMat, .25); wetMark(marksMat, .3); wetMark(walkMat, .6); wetMark(curbMat, .6);
 const graffitiMat = new THREE.MeshStandardMaterial({ alphaTest: .5, roughness: .75, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 /* ================= tiles: merged meshes per 256 m tile so off-screen city gets culled ================= */
@@ -6401,13 +6501,13 @@ function frame() {
   if (FROZEN) return;
   const dt = Math.min(clock.getDelta(), DT_MAX);
   tick(dt);
-  composer.render();
+  composer.render(dt);
   // Dynamic resolution keeps phones near 60 fps
   perfAcc += dt; perfN++;
   if (perfAcc > 2 && !prLock) {
     const ms = perfAcc / perfN * 1000; perfAcc = 0; perfN = 0;
     const next = ms > 21 ? Math.max(.7, pr - .15) : ms < 13 ? Math.min(PR_MAX, pr + .1) : pr;
-    if (Math.abs(next - pr) > .01) { pr = next; renderer.setPixelRatio(pr); composer.setPixelRatio(pr); composer.setSize(innerWidth, innerHeight); }
+    if (Math.abs(next - pr) > .01) { pr = next; renderer.setPixelRatio(pr); composer.setSize(innerWidth, innerHeight, false); }
   }
 }
 function tick(dt) {
@@ -6432,7 +6532,7 @@ function tick(dt) {
   muzzleLight.intensity *= Math.exp(-dt * 40); boomLight.intensity *= Math.exp(-dt * 7);
   if (flash.visible && time - P.lastFire > .035) flash.visible = false;
   if (ship) beamMat.uniforms.uTime.value = time;
-  duskSkyMat.uniforms.uTime.value = time; gradePass.uniforms.uTime.value = time; wetPass.uniforms.uTime.value = time;
+  duskSkyMat.uniforms.uTime.value = time; gradePass.uniforms.uTime.value = time; if (dofPass) { dofPass.enabled = state === 'menu' && FXQ.high; if (dofPass.enabled && rig) dof.target.set(rig.g.position.x, rig.g.position.y + 1.35, rig.g.position.z); } wetPass.uniforms.uTime.value = time;
   if (ship && !BOSS.active && !BOSS.dying) { const so = state === 'menu' ? SHIP_MENU : SHIP_PLAY; ship.rotation.y += dt * .03; ship.position.y = damp(ship.position.y, so[1] + Math.sin(time * .4) * 1.5, .25, dt); ship.position.x = damp(ship.position.x, P.pos.x + so[0], .08, dt); ship.position.z = damp(ship.position.z, P.pos.z + so[2], .08, dt); beamMat.uniforms.uTime.value = time; }
   updateCamera(dt);
   // soft warm fill near the player between muzzle flashes, so the hero and the truck don't go black against the sunset
@@ -7005,14 +7105,14 @@ async function loadSurfaces() {
   const lotC = ac.clone(), lotN = an.clone(); lotC.needsUpdate = lotN.needsUpdate = true;
   Object.assign(lotMat, { map: lotC, normalMap: lotN }); lotMat.color.set('#c9c4be');
   Object.assign(flatRoofMat, { map: gvc, normalMap: gvn });
-  pn.repeat.set(6.4, 1.36); Object.assign(facadeMat, { normalMap: pn }); facadeMat.normalScale.set(.55, .55); facadeDetail.value = pc;
+  pn.repeat.set(6.4, 1.36); Object.assign(facadeMat, { normalMap: pn }); facadeMat.normalScale.set(.9, .9); facadeDetail.value = pc;
   graffitiMat.map = gf;
   Object.assign(SURF, { ground: gc, groundN: gn, graffiti: gf });
   for (const m of [roadMat, walkMat, parkMat, lotMat, flatRoofMat, facadeMat, graffitiMat]) m.needsUpdate = true;
 }
 // Time of day: each mood lights the city from one of the HDRIs; sunset also shows its sky as the backdrop
 const MOODS = {
-  dusk: { proc: true, light: 2.2, lightCol: '#ff8c52', hemi: .55, hemiSky: '#8a5cc0', hemiGround: '#3a1a28', envI: .7, exp: .64, fogD: .0031, fogCol: [.30, .11, .20], win: 2.4, bloomT: 1.0, sunAz: 62, sunEl: 7 },
+  dusk: { proc: true, light: 3.4, lightCol: '#ff9a58', hemi: .5, hemiSky: '#5262c8', hemiGround: '#2a1622', envI: .62, exp: .72, fogD: .0027, fogCol: [.28, .11, .22], win: 2.4, bloomT: 1.0, sunAz: 62, sunEl: 10.5 },
   sunset: { bg: true, minEl: 8.5, light: 3.4, lightCol: '#ffb874', hemi: .3, envI: .7, exp: .6, fogD: .0036, win: 1.5, bgI: .6, bloomT: .9 },
   afternoon: { bg: false, minEl: 32, light: 3.1, hemi: .3, envI: 1.5, exp: .78, fogD: .0024, win: .3, zenith: '#3f72c2', horizon: '#dcc6a2', glow: .55, bloomT: 2.6 },
   midday: { bg: false, minEl: 58, light: 2.9, hemi: .2, envI: .6, exp: .55, fogD: .002, win: .12, zenith: '#2f62ad', horizon: '#aac2db', glow: .4, bloomT: 2.4 },
@@ -7087,7 +7187,7 @@ async function applyMood(key) {
     sun.color.set(md.lightCol); sun.intensity = md.light; hemi.intensity = md.hemi;
     scene.background = null; dome.visible = false; sky.visible = false;
     scene.fog.color.setRGB(...md.fogCol); scene.fog.density = md.fogD;
-    bloom.threshold = md.bloomT; renderer.toneMappingExposure = md.exp; facadeMat.emissiveIntensity = md.win;
+    bloom.threshold = md.bloomT; FILM.exposure = md.exp; facadeMat.emissiveIntensity = md.win;
     wetPass.uniforms.wet.value = 1; wetPass.uniforms.skyLo.value.setRGB(.95, .34, .4); wetPass.uniforms.skyHi.value.setRGB(.17, .06, .3);
     skyTint.copy(scene.fog.color); if (skyline) skyline.children[0].material.uniforms.hazeCol.value.copy(scene.fog.color);
     return;
@@ -7114,7 +7214,7 @@ async function applyMood(key) {
   if (md.bg) dome.visible = false;
   bloom.threshold = md.bloomT;
   skyTint.copy(scene.fog.color).multiplyScalar(md.bg ? .95 : .8); if (skyline) skyline.children[0].material.uniforms.hazeCol.value.copy(skyTint);
-  scene.fog.density = md.fogD; renderer.toneMappingExposure = md.exp; facadeMat.emissiveIntensity = md.win;
+  scene.fog.density = md.fogD; FILM.exposure = md.exp; facadeMat.emissiveIntensity = md.win;
 }
 
 /* ================= front end: the They Came menus ================= */
@@ -7329,6 +7429,10 @@ $('assist').addEventListener('change', e => { settings.assist = e.target.checked
 $('musicVol').value = settings.music ?? .6; $('musicOut').textContent = Math.round((settings.music ?? .6) * 100) + '%';
 $('musicVol').addEventListener('input', e => { settings.music = +e.target.value; $('musicOut').textContent = Math.round(settings.music * 100) + '%'; saveSettings(); });
 $('mood').value = MOODS[settings.mood] ? settings.mood : 'dusk';
+// Cinematic: sun shafts, contact shadows and menu focus. Fast: bloom and the film look only (the default on phones).
+$('gfx').value = settings.gfx || (TOUCH ? 'fast' : 'cinematic');
+if (($('gfx').value === 'cinematic') !== FXQ.high) { FXQ.high = $('gfx').value === 'cinematic'; buildPost(); }
+$('gfx').addEventListener('change', e => { settings.gfx = e.target.value; saveSettings(); FXQ.high = settings.gfx === 'cinematic'; buildPost(); });
 $('mood').addEventListener('change', e => { settings.mood = e.target.value; saveSettings(); applyMood(settings.mood).catch(err => console.warn('Sky failed to load', err)); });
 $('pauseHint').textContent = TOUCH ? 'Tap the button to jump back in.' : 'Click resumes and recaptures the mouse. Esc pauses.';
 await Promise.race([Promise.all([document.fonts.load('96px Knewave'), document.fonts.load('800 30px "Barlow Condensed"'), document.fonts.load('96px Bungee'), document.fonts.load('600 46px Barlow')]), new Promise(r => setTimeout(r, 2500))]);
@@ -7400,7 +7504,7 @@ buildLoadout();
   const boot = () => { menu.classList.add('boot'); clearTimeout(boot.t); boot.t = setTimeout(() => menu.classList.remove('boot'), 1400); };
   new MutationObserver(() => { if (!menu.hidden) boot(); }).observe(menu, { attributes: true, attributeFilter: ['hidden'] }); boot();
 }
-window.__tc = { THREE, nadeMesh, LOAD, setLoad: (s, k) => setLoad(s, k), NADES, FIREZ, ARC, throwNade: () => throwNade(), applyLoadout: () => applyLoadout(), PUFF, CASE, DECAL, DEBRIS, puff: (x, y, z, o) => puff(x, y, z, o), decal: (x, z, s, k) => decal(x, z, s, k), debris: (...a) => debris(...a), get camera() { return camera; }, WPN, GUNS, ROCKETS, nextWeapon: () => nextWeapon(), pickupWeapon: k => pickupWeapon(k), get rig() { return rig; }, SCOPE, CINE, netHit: (a, d) => netHit(a, d), CITY, cityStart: r => cityStart(r), SFX, AMB, mpQuick: () => mpQuick(), mpHit: (i, d) => mpHit(i, d), REC, achUnlock: k => achUnlock(k), MP, mpHost: () => mpHost(), mpJoin: (c, k) => mpJoin(c, k), GP, get mode() { return mode; }, V3, LASER, TBEAM, SWARM, inp, fireLaser: (a, b, c, o) => fireLaser(a, b, c, o), dropLoot: (p, k) => dropLoot(p, k), collectLoot: k => collectLoot(k), boomFX: (x, y, z, s, k) => boomFX(x, y, z, s, k), freeSpot: (x, z, r) => freeSpot(x, z, r), rayClear: (x, z, ex, ez) => { const o = new V3(x, 2, z), d = new V3(ex - x, 0, ez - z), L = d.length(); d.divideScalar(L); return rayWorld(o, d, L, false).t >= L - 6; }, DEST, CARS, smashCar: (c, d, s) => smashCar(c, d, s), NPC, FIGHT, PICK, SUPPLY, aliens, drones, get van() { return van; }, MUSIC, initAudio: () => initAudio(), MURALS, endRun: w => endRun(w), wetPass, MENU_CAM, get time() { return time; }, freeze: v => { FROZEN = v; clock.getDelta(); }, sim: (sec, st = 1 / 30) => { for (let t = 0; t < sec; t += st) tick(st); }, render: () => composer.render(), tick, play: (m, r) => play(m, r), dtMax: v => { DT_MAX = v; }, lockPR: v => { prLock = 1; pr = v; renderer.setPixelRatio(pr); composer.setPixelRatio(pr); composer.setSize(innerWidth, innerHeight); }, P, setCrew, applyMood, get state() { return state; }, get score() { return score; }, killAlien: a => killAlien(a, false), killDrone: d => killDrone(d, drones.indexOf(d)) };
+window.__tc = { FXQ, buildPost: () => buildPost(), get godrays() { return godrays; }, get hbao() { return hbao; }, film, bloomFx, wetEffect, composer, THREE, nadeMesh, LOAD, setLoad: (s, k) => setLoad(s, k), NADES, FIREZ, ARC, throwNade: () => throwNade(), applyLoadout: () => applyLoadout(), PUFF, CASE, DECAL, DEBRIS, puff: (x, y, z, o) => puff(x, y, z, o), decal: (x, z, s, k) => decal(x, z, s, k), debris: (...a) => debris(...a), get camera() { return camera; }, WPN, GUNS, ROCKETS, nextWeapon: () => nextWeapon(), pickupWeapon: k => pickupWeapon(k), get rig() { return rig; }, SCOPE, CINE, netHit: (a, d) => netHit(a, d), CITY, cityStart: r => cityStart(r), SFX, AMB, mpQuick: () => mpQuick(), mpHit: (i, d) => mpHit(i, d), REC, achUnlock: k => achUnlock(k), MP, mpHost: () => mpHost(), mpJoin: (c, k) => mpJoin(c, k), GP, get mode() { return mode; }, V3, LASER, TBEAM, SWARM, inp, fireLaser: (a, b, c, o) => fireLaser(a, b, c, o), dropLoot: (p, k) => dropLoot(p, k), collectLoot: k => collectLoot(k), boomFX: (x, y, z, s, k) => boomFX(x, y, z, s, k), freeSpot: (x, z, r) => freeSpot(x, z, r), rayClear: (x, z, ex, ez) => { const o = new V3(x, 2, z), d = new V3(ex - x, 0, ez - z), L = d.length(); d.divideScalar(L); return rayWorld(o, d, L, false).t >= L - 6; }, DEST, CARS, smashCar: (c, d, s) => smashCar(c, d, s), NPC, FIGHT, PICK, SUPPLY, aliens, drones, get van() { return van; }, MUSIC, initAudio: () => initAudio(), MURALS, endRun: w => endRun(w), wetPass, MENU_CAM, get time() { return time; }, freeze: v => { FROZEN = v; clock.getDelta(); }, sim: (sec, st = 1 / 30) => { for (let t = 0; t < sec; t += st) tick(st); }, render: () => composer.render(), tick, play: (m, r) => play(m, r), dtMax: v => { DT_MAX = v; }, lockPR: v => { prLock = 1; pr = v; renderer.setPixelRatio(pr); composer.setSize(innerWidth, innerHeight, false); }, P, setCrew, applyMood, get state() { return state; }, get score() { return score; }, killAlien: a => killAlien(a, false), killDrone: d => killDrone(d, drones.indexOf(d)) };
 $('play').disabled = false; $('playLbl').textContent = 'Hold the block'; $('miConvoy').disabled = false;
 menuSelect($('play'));
 </script>

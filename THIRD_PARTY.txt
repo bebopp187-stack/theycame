@@ -5,3 +5,5 @@ three.js r170 is loaded from cdn.jsdelivr.net - MIT License, (c) three.js author
 
 models/guns/*.glb: "Guns Asset Pack" by Styloo (https://styloo.itch.io/), free asset pack; repacked with smaller textures.
 sfx/w_*.mp3: gun sounds from the sound packs supplied by the game author, trimmed and processed.
+
+net/fx.js: bundled from "postprocessing" by Raoul van Rüschen / pmndrs (zlib License, https://github.com/pmndrs/postprocessing) and "three-good-godrays" by Casey Primozic, adapted from N8python's goodGodRays (zlib License, https://github.com/Ameobea/three-good-godrays).
