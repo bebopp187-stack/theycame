@@ -2860,12 +2860,16 @@ function updateAmb(dt) {
   if (AMB.screamT <= 0) { AMB.screamT = rr(16, 38) / (boss ? 1.6 : 1); if (war || menu) playSfx('scream', { vol: menu ? .12 : .2, d: rr(30, 70), range: 160, rate: rr(.88, 1.06) }); }
 }
 /* ---- music: one track for the front end, the longer one for the fight; crossfaded, streamed (not decoded into memory) ---- */
-const MUSIC = { tracks: {}, started: false };
+const MUSIC = { tracks: {}, started: false, leg: 0 };
+const HOOD_SONG = { liberty: 'music_liberty', haiti: 'music_haiti', havana: 'music_havana' };
+function musicLegSrc() { return 'sfx/' + (MUSIC.leg ? HOOD_SONG[crewKey] || HOOD_SONG.liberty : 'music_game') + '.mp3'; }
 function initMusic() {
   if (MUSIC.started || !actx) return;
   MUSIC.started = true;
   for (const k of ['menu', 'game']) {
-    const el = new Audio('sfx/music_' + k + '.mp3'); el.loop = true; el.preload = 'auto';
+    const el = new Audio('sfx/music_' + k + '.mp3'); el.loop = k === 'menu'; el.preload = 'auto';
+    // the fight is a playlist: the main fight track, then the crew's own neighborhood song, then around again
+    if (k === 'game') { el.addEventListener('ended', () => { MUSIC.leg = (MUSIC.leg + 1) % 2; el.src = musicLegSrc(); el.play().catch(() => {}); }); }
     let gain = null;
     try { const src = actx.createMediaElementSource(el); gain = actx.createGain(); gain.gain.value = 0; src.connect(gain); gain.connect(master); } catch (e) { gain = null; el.volume = 0; }
     MUSIC.tracks[k] = { el, gain, v: 0 };
@@ -2882,7 +2886,10 @@ let musicWasMenu = true;
 function updateMusic(dt) {
   if (!MUSIC.started) return;
   const menuish = state === 'menu' || state === 'dead';
-  if (!menuish && musicWasMenu && MUSIC.tracks.game) { try { MUSIC.tracks.game.el.currentTime = 0; } catch (e) {} }   // every run starts the fight track from the top
+  if (!menuish && musicWasMenu && MUSIC.tracks.game) {   // every run starts the playlist from the top of the fight track
+    const el = MUSIC.tracks.game.el;
+    if (MUSIC.leg) { MUSIC.leg = 0; el.src = musicLegSrc(); } else { try { el.currentTime = 0; } catch (e) {} }
+  }
   musicWasMenu = menuish;
   for (const [k, t] of Object.entries(MUSIC.tracks)) {
     const goal = document.hidden ? 0 : musicTarget(k);
@@ -7910,7 +7917,7 @@ buildLoadout();
   const boot = () => { menu.classList.add('boot'); clearTimeout(boot.t); boot.t = setTimeout(() => menu.classList.remove('boot'), 1400); };
   new MutationObserver(() => { if (!menu.hidden) boot(); }).observe(menu, { attributes: true, attributeFilter: ['hidden'] }); boot();
 }
-window.__tc = { muralMat, FXQ, buildPost: () => buildPost(), get godrays() { return godrays; }, applyMood: k => applyMood(k), MOODS, sun, get hbao() { return hbao; }, film, bloomFx, wetEffect, composer, THREE, nadeMesh, LOAD, setLoad: (s, k) => setLoad(s, k), NADES, FIREZ, ARC, throwNade: () => throwNade(), applyLoadout: () => applyLoadout(), PUFF, CASE, DECAL, DEBRIS, puff: (x, y, z, o) => puff(x, y, z, o), decal: (x, z, s, k) => decal(x, z, s, k), debris: (...a) => debris(...a), get camera() { return camera; }, WPN, GUNS, ROCKETS, nextWeapon: () => nextWeapon(), pickupWeapon: k => pickupWeapon(k), get rig() { return rig; }, SCOPE, CINE, netHit: (a, d) => netHit(a, d), CITY, cityStart: r => cityStart(r), SFX, AMB, mpQuick: () => mpQuick(), mpHit: (i, d) => mpHit(i, d), REC, achUnlock: k => achUnlock(k), MP, mpHost: () => mpHost(), mpJoin: (c, k) => mpJoin(c, k), GP, get mode() { return mode; }, V3, LASER, TBEAM, SWARM, inp, fireLaser: (a, b, c, o) => fireLaser(a, b, c, o), dropLoot: (p, k) => dropLoot(p, k), collectLoot: k => collectLoot(k), boomFX: (x, y, z, s, k) => boomFX(x, y, z, s, k), freeSpot: (x, z, r) => freeSpot(x, z, r), rayClear: (x, z, ex, ez) => { const o = new V3(x, 2, z), d = new V3(ex - x, 0, ez - z), L = d.length(); d.divideScalar(L); return rayWorld(o, d, L, false).t >= L - 6; }, DEST, CARS, smashCar: (c, d, s) => smashCar(c, d, s), NPC, FIGHT, PICK, SUPPLY, aliens, drones, get van() { return van; }, MUSIC, initAudio: () => initAudio(), MURALS, endRun: w => endRun(w), wetPass, MENU_CAM, get time() { return time; }, freeze: v => { FROZEN = v; clock.getDelta(); }, sim: (sec, st = 1 / 30) => { for (let t = 0; t < sec; t += st) tick(st); }, render: () => composer.render(), tick, play: (m, r) => play(m, r), dtMax: v => { DT_MAX = v; }, lockPR: v => { prLock = 1; pr = v; renderer.setPixelRatio(pr); composer.setSize(innerWidth, innerHeight, false); }, P, setCrew, applyMood, get state() { return state; }, get score() { return score; }, killAlien: a => killAlien(a, false), killDrone: d => killDrone(d, drones.indexOf(d)) };
+window.__tc = { initAudio: () => initAudio(), setCrew: k => setCrew(k), MUSIC, muralMat, FXQ, buildPost: () => buildPost(), get godrays() { return godrays; }, applyMood: k => applyMood(k), MOODS, sun, get hbao() { return hbao; }, film, bloomFx, wetEffect, composer, THREE, nadeMesh, LOAD, setLoad: (s, k) => setLoad(s, k), NADES, FIREZ, ARC, throwNade: () => throwNade(), applyLoadout: () => applyLoadout(), PUFF, CASE, DECAL, DEBRIS, puff: (x, y, z, o) => puff(x, y, z, o), decal: (x, z, s, k) => decal(x, z, s, k), debris: (...a) => debris(...a), get camera() { return camera; }, WPN, GUNS, ROCKETS, nextWeapon: () => nextWeapon(), pickupWeapon: k => pickupWeapon(k), get rig() { return rig; }, SCOPE, CINE, netHit: (a, d) => netHit(a, d), CITY, cityStart: r => cityStart(r), SFX, AMB, mpQuick: () => mpQuick(), mpHit: (i, d) => mpHit(i, d), REC, achUnlock: k => achUnlock(k), MP, mpHost: () => mpHost(), mpJoin: (c, k) => mpJoin(c, k), GP, get mode() { return mode; }, V3, LASER, TBEAM, SWARM, inp, fireLaser: (a, b, c, o) => fireLaser(a, b, c, o), dropLoot: (p, k) => dropLoot(p, k), collectLoot: k => collectLoot(k), boomFX: (x, y, z, s, k) => boomFX(x, y, z, s, k), freeSpot: (x, z, r) => freeSpot(x, z, r), rayClear: (x, z, ex, ez) => { const o = new V3(x, 2, z), d = new V3(ex - x, 0, ez - z), L = d.length(); d.divideScalar(L); return rayWorld(o, d, L, false).t >= L - 6; }, DEST, CARS, smashCar: (c, d, s) => smashCar(c, d, s), NPC, FIGHT, PICK, SUPPLY, aliens, drones, get van() { return van; }, MUSIC, initAudio: () => initAudio(), MURALS, endRun: w => endRun(w), wetPass, MENU_CAM, get time() { return time; }, freeze: v => { FROZEN = v; clock.getDelta(); }, sim: (sec, st = 1 / 30) => { for (let t = 0; t < sec; t += st) tick(st); }, render: () => composer.render(), tick, play: (m, r) => play(m, r), dtMax: v => { DT_MAX = v; }, lockPR: v => { prLock = 1; pr = v; renderer.setPixelRatio(pr); composer.setSize(innerWidth, innerHeight, false); }, P, setCrew, applyMood, get state() { return state; }, get score() { return score; }, killAlien: a => killAlien(a, false), killDrone: d => killDrone(d, drones.indexOf(d)) };
 $('play').disabled = false; $('playLbl').textContent = 'Hold the block'; $('miConvoy').disabled = false;
 menuSelect($('play'));
 </script>
