@@ -38,6 +38,8 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
 #hitmark.on{opacity:1;transition:none}
 #banner.on{opacity:1}
 #callout.on{opacity:1}
+.say{position:absolute;left:0;top:0;z-index:6;padding:5px 10px 6px;border-radius:10px 10px 10px 2px;background:rgba(8,10,18,.8);border:1px solid rgba(120,255,226,.5);box-shadow:0 0 12px rgba(80,255,220,.18);color:#f4fffc;font:700 14px/1.1 var(--cond);letter-spacing:.03em;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .2s;will-change:transform}
+.say.on{opacity:1}
 #vignette{position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 45%,rgba(255,30,60,.55) 100%);opacity:0}
 
 #hud{position:fixed;inset:0;pointer-events:none;font-family:var(--cond);color:#fff}
@@ -1507,6 +1509,7 @@ function densifyStreets(M, bp) {
   window.__streets = { nPoles, nHyd, nWalk, nWeed, WHY };
 }
 
+const PORCH_SPOTS = [], FRONT_SPOTS = [];
 function buildDetails(M, bp) {
   let ds = 911;
   const R = () => { ds = (ds + 0x6D2B79F5) | 0; let t = Math.imul(ds ^ (ds >>> 15), 1 | ds); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -1534,6 +1537,12 @@ function buildDetails(M, bp) {
     if (kind === 2) CNT.apt++; if (kind === 0 || kind === 3) CNT.shop++;
     const front = walls.find(w => w.st) || null, pg = G('props'), ig = G('firon');
     const floors = Math.max(1, Math.round(h / 3.5)), fh = h / floors; if (front) CNT.front++;
+    // somewhere for the people who live or work here to stand around out front (Math.random, so the seeded dressing stays put)
+    if (front && !DE && front.st >= 2.2) {
+      const t = rr(.25, .75) * front.L, o = rr(1.2, Math.min(2.6, front.st - .8)), u = Math.random();
+      FRONT_SPOTS.push({ x: front.ax + front.dx * t + front.nx * o, z: front.az + front.dz * t + front.nz * o, yaw: Math.atan2(front.nx, front.nz), dx: front.dx, dz: front.dz,
+        kind: kind === 0 || kind === 3 ? (u < .5 ? 'stand' : u < .85 ? 'talk' : 'walk') : (u < .4 ? 'talk' : u < .65 ? 'sit' : u < .85 ? 'stand' : 'walk') });
+    }
     // --- storefronts: an awning or a sign over the shutters, a light over the door ---
     if ((kind === 0 || kind === 3) && front && front.L >= 4.5) {
       const w = front, len = Math.min(w.L - 1.2, 11), t0 = (w.L - len) / 2, sx = w.ax + w.dx * t0, sz = w.az + w.dz * t0;
@@ -1602,6 +1611,7 @@ function buildDetails(M, bp) {
         for (const tt of [.15, pw - .15]) { const px = sx + w.dx * tt + w.nx * (pd - .15), pz = sz + w.dz * tt + w.nz * (pd - .15); prism(pg, rectPl(px - .07, pz - .07, px + .07, pz + .07), .32, ry, col('#ece8df')); }
         if (R() < .5) { const fx0 = sx + w.nx * (pd - .1), fz0 = sz + w.nz * (pd - .1), fx1 = cx - w.dx * .75 + w.nx * (pd - .1), fz1 = cz - w.dz * .75 + w.nz * (pd - .1), U = Math.hypot(fx1 - fx0, fz1 - fz0) / 1.2;
           if (U > .4) ig.quad([fx0, .32, fz0], [fx1, .32, fz1], [fx1, 1.2, fz1], [fx0, 1.2, fz0], [w.nx, 0, w.nz], [0, 0, U, 0, U, 1, 0, 1]); }
+        if (!DE) PORCH_SPOTS.push({ x: cx + w.dx * RR(-.8, .8) + w.nx * pd * .5, z: cz + w.dz * RR(-.8, .8) + w.nz * pd * .5, y: .32, yaw: Math.atan2(w.nx, w.nz), kind: R() < .6 ? 'sit' : 'talk' });
         { const dd = Math.hypot(cx - M.start[0], cz - M.start[1]); if (!window.__porch || dd < window.__porch[2]) window.__porch = [cx + w.nx * 11 + w.dx * 4, cz + w.nz * 11 + w.dz * 4, dd, Math.atan2(w.nx + w.dx * .35, w.nz + w.dz * .35)]; }
         // a chair or a cooler on the porch
         if (R() < .5) box(pg, sx + w.dx * RR(.4, pw - .9) + w.nx * RR(.4, pd - .6), sz + w.dz * RR(.4, pw - .9) + w.nz * RR(.4, pd - .6), w.dx, w.dz, .5, .5, .32, .8, pick(['#f2f2f2', '#2f6fd6', '#d23a3a', '#3a8a5a']));
@@ -2927,6 +2937,7 @@ const sfxPlasma = d => { if (playSfx('dronefire', { vol: .32, d, range: 75, rate
 const sfxBlaster = (d, rate = 1) => { if (!playSfx('blaster', { vol: .38, d, range: 110, rate: rate * rr(.94, 1.06) })) sfxPlasma(d); };
 const sfxImpact = d => { if (sfxGate('impact', .09)) playSfx('impact', { vol: .22, d, range: 140, rate: rr(.9, 1.15) }); };
 const sfxRic = d => { if (Math.random() < .2 && sfxGate('ric', .22)) playSfx(pick(['ric', 'ric2', 'ric3']), { vol: .24, d, range: 90, rate: rr(.88, 1.15) }); };
+const sfxThwack = () => { if (sfxGate('thwack', .12)) { noiseHit(.07, 'bandpass', 1900, 650, .32, 2.2); tone('triangle', 330, 110, .09, .16); } };
 const sfxHurt = () => { tone('sawtooth', 220, 80, .18, .18); noiseHit(.12, 'lowpass', 800, 200, .25); };
 const sfxSkitter = d => { const v = clamp(1 - d / 50, .05, 1); tone('sawtooth', 520, 1400, .18, .05 * v); setTimeout(() => tone('sawtooth', 900, 600, .1, .04 * v), 120); };
 const sfxSquish = d => { const v = clamp(1 - d / 50, .1, 1); noiseHit(.22, 'bandpass', 1400, 260, .4 * v, 2); tone('sine', 220, 70, .18, .25 * v); };
@@ -5555,7 +5566,7 @@ function bossDefeated() {
   for (const a2 of aliens.slice()) killAlien(a2, false);
   for (const d of drops) d.payload.length = 0;
   toSpawn = toSpawnG = 0;
-  banner('Mothership down!', CREWS[crewKey].shout[0]);
+  banner('Mothership down!', CREWS[crewKey].shout[0]); npcCheer(true);
 }
 function updateBoss(dt) {
   if (!ship || (!BOSS.active && !BOSS.dying)) return;
@@ -6645,6 +6656,7 @@ const EXPL = { pool: [], n: TOUCH ? 6 : 12 };
 }
 // kind: 'air' (no ground ring, debris falls) | 'ground' | 'big'
 function boomFX(x, y, z, size = 1, kind = 'ground') {
+  if (kind !== 'air' || y < 12) npcBlast(x, z, size);
   const E = EXPL.pool.reduce((a, b) => (b.t > a.t ? b : a));
   if (E.t < .5) return false;
   const big = kind === 'big', ground = kind !== 'air' && y < 4;
@@ -6698,7 +6710,7 @@ function resetGame() {
   clearBarriers();
   if (rig && rig.dead) setCrew(crewKey);
   setHeroWeapon();
-  resetNPCs();
+  resetNPCs(true);
   driving = mode === 'convoy';
   rig.g.visible = !driving; van.g.visible = driving; finishFx.visible = false;
   $('bJump').hidden = driving; $('bRoll').hidden = driving; $('bNade').hidden = driving; $('thr').hidden = driving; $('bSprint').hidden = true; $('waveLbl').textContent = driving ? 'To go' : 'Wave';
@@ -6781,7 +6793,7 @@ function updateWaves(dt) {
     }
   }
   if (toSpawn <= 0 && toSpawnG <= 0 && drones.length === 0 && aliens.length === 0 && pendingDrop() === 0) {
-    if (between <= 0) { between = 4.5; banner('Block held', `Wave ${wave} cleared`); if (!P.waveHurt) achUnlock('clean'); }
+    if (between <= 0) { between = 4.5; banner('Block held', `Wave ${wave} cleared`); if (!P.waveHurt) achUnlock('clean'); npcCheer(false); }
     else { between -= dt; if (between <= 0) startWave(); }
   }
 }
@@ -6917,7 +6929,7 @@ function tick(dt) {
     if (engGain) engGain.gain.value = state === 'play' && driving ? .05 : 0;
     if (state === 'menu' && !rig.mixer) { rig.legs[0].rotation.x = rig.legs[1].rotation.x = 0; rig.upper.rotation.x = -.18; }
     if (rig.mixer && state !== 'play' && state !== 'paused') { rig.g.position.copy(P.pos); rig.g.rotation.y = P.bodyYaw; rig.mixer.update(dt); }
-    if (WORLD) updateNPCs(dt);
+    if (WORLD) { updateNPCs(dt); updateSay(dt); }
     if (SIMP) { updateFighters(dt); updatePickups(dt); }
     if (WORLD) { updateDestruction(dt); updateExpl(dt); }
     if (WORLD) { if (MP.client) mpClientAnim(dt); else { updateDrones(dt); updateAliens(dt); updateDrops(dt); updateBoss(dt); if (CITY.room) mpClientAnim(dt, true); } updateBolts(dt); updateCorpses(dt); updateSwarm(dt); updateWarzone(dt); }
@@ -6968,13 +6980,16 @@ function towerMat() {
 }
 /* ================= neighborhood dressing: models, wires, fences ================= */
 const MODELS = {};
+const MODELS_LO = TOUCH || /[?&]lo\b/.test(location.search);
 async function loadModels() {
   const loader = new GLTFLoader();
   const names = ['palms', 'trees', 'pole', 'wrecks', 'props', 'probe', 'ship', 'ufo', 'cars', 'truck', 'gun'];
   // Models ship as JSON (glTF + base64 buffer) with separate texture files; reassemble a GLB in memory
   const pad4 = n => (n + 3) & ~3;
   const loadOne = async n => {
-    const r = await fetch('models/' + n + '.json'); if (!r.ok) throw new Error(n + ' ' + r.status);
+    // phones get lighter versions of the busiest scattered models (same textures, about a third of the triangles for trees)
+    const lo = MODELS_LO && (n === 'trees' || n === 'props' || n === 'palms');
+    const r = await fetch('models/' + n + (lo ? '_lo' : '') + '.json'); if (!r.ok) throw new Error(n + ' ' + r.status);
     const { gltf, bin } = await r.json();
     const js = new TextEncoder().encode(JSON.stringify(gltf)), bs = Uint8Array.from(atob(bin), c => c.charCodeAt(0));
     const jl = pad4(js.length), bl = pad4(bs.length), total = 12 + 8 + jl + 8 + bl;
@@ -7002,7 +7017,7 @@ const tileReg = new Map();
 const VIEW_DIST = TOUCH ? 560 : 860;
 // Per-kind cell size and draw distance: small clutter pops in close, trees and poles further out
 const DRAW = {
-  tree: { cell: 96, dist: TOUCH ? 210 : 340 }, palm: { cell: 128, dist: TOUCH ? 330 : 540 }, pole: { cell: 128, dist: TOUCH ? 260 : 430 },
+  tree: { cell: TOUCH ? 128 : 96, dist: TOUCH ? 210 : 340 }, palm: { cell: 128, dist: TOUCH ? 330 : 540 }, pole: { cell: 128, dist: TOUCH ? 260 : 430 },
   wreck: { cell: 96, dist: TOUCH ? 160 : 250 }, prop: { cell: 64, dist: TOUCH ? 110 : 180 },
 };
 function regTile(x, z, obj, cell = TILE, dist = VIEW_DIST) {
@@ -7021,6 +7036,8 @@ function scatterModel(parts, list, { cast = true, draw = DRAW.prop } = {}) {
   const groups = new Map(), C = draw.cell;
   for (const it of list) { const k = Math.floor(it.x / C) + ',' + Math.floor(it.z / C); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(it); }
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new V3(0, 1, 0), p = new V3(), sc = new V3();
+  // on phones, knee-high street props (hydrants, cans, boxes) skip the shadow pass: their shadows barely read and they're everywhere
+  if (cast && TOUCH) { let top = 0; for (const part of parts) { if (!part.geo.boundingBox) part.geo.computeBoundingBox(); top = Math.max(top, part.geo.boundingBox.max.y); } if (top < 1.6) cast = false; }
   for (const L of groups.values()) for (const part of parts) {
     const im = new THREE.InstancedMesh(part.geo, part.mat, L.length);
     L.forEach((it, i) => { q.setFromAxisAngle(up, it.yaw || 0); p.set(it.x, 0, it.z); sc.setScalar(it.s || 1); m.compose(p, q, sc); im.setMatrixAt(i, m); });
@@ -7066,7 +7083,9 @@ function buildDressing(M) {
   // Shade trees, utility poles with sagging wires, wrecks, street props
   if (MODELS.trees) {
     const list = M.trees.map(([x, z, v, s, yaw]) => ({ x, z, v, s, yaw }));
-    byVariant(MODELS.trees, list, it => it.v, { draw: DRAW.tree });
+    // phones: leave the little mangoes off (a dozen extra draw calls per block, invisible at that screen size)
+    const tv = TOUCH ? Object.fromEntries(Object.entries(MODELS.trees).map(([k, ps]) => [k, ps.filter(p => !/fruit/i.test(p.mat.name))])) : MODELS.trees;
+    byVariant(tv, list, it => it.v, { draw: DRAW.tree });
     for (const it of list) addCollider({ x0: it.x - .4, x1: it.x + .4, z0: it.z - .4, z1: it.z + .4, y1: 6 });
   }
   if (MODELS.pole) {
@@ -7313,6 +7332,9 @@ function npcSpots(M) {
     for (const side of [1.9, -1.9]) { const px = x + sx * side, pz = z + sz * side; if (ok(px, pz)) { S.push({ x: px, z: pz, yaw: Math.atan2(-sx * Math.sign(side), -sz * Math.sign(side)), kind: Math.random() < .5 ? 'fix' : 'dance' }); break; } }
   }
   for (const [x, z] of (M.trees || []).filter((_, i) => i % 5 === 0)) { const a = rr(0, 6.28), px = x + Math.cos(a) * 2.2, pz = z + Math.sin(a) * 2.2; if (ok(px, pz)) S.push({ x: px, z: pz, yaw: rr(0, 6.28), kind: 'talk' }); }
+  // neighbors out on their porches: sitting in a chair or leaning on a post, talking to whoever walks by
+  for (const p of PORCH_SPOTS) S.push(p);
+  for (const p of FRONT_SPOTS) if (ok(p.x, p.z)) S.push(p);
   NPC.spots = S;
 }
 function npcMake(tplIndex) {
@@ -7325,7 +7347,9 @@ function npcMake(tplIndex) {
 function npcPlay(n, name, fade = .35) {
   if (n.cur === name) return;
   let a = n.acts[name]; if (!a) { a = n.acts[name] = n.mixer.clipAction(NPC.clips[name]); }
-  a.reset().setEffectiveWeight(1).fadeIn(fade).play(); a.time = Math.random() * NPC.clips[name].duration;
+  const once = NPC_ONCE.has(name);
+  if (once) { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; }
+  a.reset().setEffectiveWeight(1).fadeIn(fade).play(); a.time = once ? 0 : Math.random() * NPC.clips[name].duration;
   if (n.cur && n.acts[n.cur]) n.acts[n.cur].fadeOut(fade);
   n.cur = name;
 }
@@ -7349,11 +7373,13 @@ function npcPlace(n, sp) {
   if (seated) {
     // the sitting clips put the pelvis 0.33 m behind the feet; move forward so the hips land on the seat
     const fx = Math.sin(yaw), fz = Math.cos(yaw);
-    if (sp.kind === 'sit') { n.chair = new THREE.Mesh(chairGeo, chairMat); n.chair.position.set(x, 0, z); n.chair.rotation.y = yaw; n.chair.castShadow = true; scene.add(n.chair); }
+    if (sp.kind === 'sit') { n.chair = new THREE.Mesh(chairGeo, chairMat); n.chair.position.set(x, sp.y || 0, z); n.chair.rotation.y = yaw; n.chair.castShadow = true; scene.add(n.chair); }
     x += fx * .33 * n.scale; z += fz * .33 * n.scale;
   }
-  n.pos.set(x, 0, z); n.yaw = yaw;
+  n.pos.set(x, sp.y || 0, z); n.yaw = yaw;
   n.g.position.copy(n.pos); n.g.rotation.y = n.yaw; n.g.visible = true;
+  if (n.bat) npcDropBat(n);
+  n.helper = false;
   npcPlay(n, npcIdleClip(n), 0);
 }
 function spawnNPCs() {
@@ -7372,13 +7398,13 @@ function npcRelocate(n, initial) {
   // choose a free spot 20-120 m from the player, preferring ones behind the camera
   const px = P.pos.x, pz = P.pos.z, fx = -Math.sin(P.yaw), fz = -Math.cos(P.yaw);
   let best = null, bs = -1e9;
-  const near = NPC.spots.filter(sp => { const d = Math.hypot(sp.x - px, sp.z - pz); return d > (initial ? 10 : 30) && d < 120; });
+  const near = NPC.spots.filter(sp => { const d = Math.hypot(sp.x - px, sp.z - pz); return d > (initial ? 8 : 30) && d < (initial ? 110 : 115); });
   for (let k = 0; k < 24 && near.length; k++) {
     const sp = near[(Math.random() * near.length) | 0];
     const d = Math.hypot(sp.x - px, sp.z - pz);
     if (NPC.list.some(o => o !== n && o.home && o.home.x === sp.x && o.home.z === sp.z && !o.home.partner)) continue;
     const behind = -((sp.x - px) * fx + (sp.z - pz) * fz) / d;
-    const sc = (initial ? 0 : behind * 40) - d * .3 + Math.random() * 20;
+    const sc = (initial ? 0 : behind * 40) - d * .55 + Math.random() * 20;
     if (sc > bs) { bs = sc; best = sp; }
   }
   if (!best) { n.g.visible = false; n.home = null; return; }
@@ -7404,6 +7430,7 @@ function updateNPCs(dt) {
   NPC.t -= dt;
   const relocate = NPC.t <= 0; if (relocate) NPC.t = 1;
   const shooting = time - P.lastFire < .5;
+  if (relocate) npcRecruit();
   for (const n of NPC.list) {
     if (!n.home) { if (relocate && !n.fixed) npcRelocate(n); continue; }
     const d = Math.hypot(n.pos.x - px, n.pos.z - pz);
@@ -7415,11 +7442,9 @@ function updateNPCs(dt) {
     if (state === 'play' && (NPC.frame + n.upd) % 6 === 0) {
       const [th, td] = nearestThreat(n.pos.x, n.pos.z);
       const scared = td < 24 || (shooting && d < 9);
-      if (scared && n.state !== 'flee' && n.state !== 'cower') {
-        const from = th || P.pos; let ax = n.pos.x - from.x, az = n.pos.z - from.z; const l = Math.hypot(ax, az) || 1;
-        n.target = new V3(n.pos.x + ax / l * rr(14, 22) + rr(-4, 4), 0, n.pos.z + az / l * rr(14, 22) + rr(-4, 4));
-        n.state = 'flee'; n.t = rr(3, 5); if (n.chair) { scene.remove(n.chair); n.chair = null; }
-        npcPlay(n, 'Sprint_Loop', .2); n.acts.Sprint_Loop.timeScale = .75;
+      if (scared && !n.helper && n.state !== 'flee' && n.state !== 'cower' && n.state !== 'flinch') {
+        npcFlee(n, th || P.pos);
+        if (Math.random() < .12) npcSay(n, pick(NB_LINES.scared[crewKey] || NB_LINES.scared.liberty));
       }
       if (scared) n.calm = 8;
     }
@@ -7434,11 +7459,12 @@ function updateNPCs(dt) {
           if (freeSpot(tx, tz, .5) && !onAnyRoad(tx, tz, .4)) { n.target = new V3(tx, 0, tz); n.state = 'walk'; npcPlay(n, 'Walk_Loop'); n.acts.Walk_Loop.timeScale = 1.15; }
         } else if (n.home.kind !== 'fix' && n.home.kind !== 'dance') npcPlay(n, npcIdleClip(n), .6);
       }
-    } else if (n.state === 'walk' || n.state === 'flee' || n.state === 'return') {
-      const sp = n.state === 'flee' ? 4.6 : 1.1, tx = n.target.x - n.pos.x, tz = n.target.z - n.pos.z, l = Math.hypot(tx, tz);
-      n.t -= dt;
-      if (l < .6 || (n.state === 'flee' && n.t <= 0)) {
-        if (n.state === 'flee') { n.state = 'cower'; npcPlay(n, 'Crouch_Idle_Loop', .25); }
+    } else if (n.state === 'walk' || n.state === 'flee' || n.state === 'return' || n.state === 'cheerGo') {
+      const sp = n.state === 'flee' ? 4.6 : n.state === 'cheerGo' ? 3.2 : 1.1, tx = n.target.x - n.pos.x, tz = n.target.z - n.pos.z, l = Math.hypot(tx, tz);
+      n.t -= dt; if (n.pos.y > 0 && (n.state !== 'return' || l > 1.5)) n.pos.y = Math.max(0, n.pos.y - dt * 1.2);
+      if (l < .6 || ((n.state === 'flee' || n.state === 'cheerGo') && n.t <= 0)) {
+        if (n.state === 'cheerGo') { n.state = 'cheer'; n.t = n.cheerT; npcPlay(n, Math.random() < .7 ? 'Dance_Loop' : 'Idle_Talking_Loop', .3); }
+        else if (n.state === 'flee') { n.state = 'cower'; npcPlay(n, 'Crouch_Idle_Loop', .25); }
         else if (n.state === 'return') { npcPlace(n, n.home); }
         else { n.state = 'home'; n.t = rr(4, 10); npcPlay(n, 'Idle_Loop'); n.target = null; if (Math.random() < .5) { n.state = 'return'; n.target = new V3(n.home.x, 0, n.home.z); npcPlay(n, 'Walk_Loop'); n.acts.Walk_Loop.timeScale = 1.15; } }
       } else {
@@ -7449,20 +7475,167 @@ function updateNPCs(dt) {
         n.yaw = dampAngle(n.yaw, Math.atan2(tx, tz), 8, dt);
       }
     } else if (n.state === 'cower') {
-      if (n.calm <= 0) { n.state = 'return'; n.target = new V3(n.home.x, 0, n.home.z); npcPlay(n, 'Walk_Loop', .5); n.acts.Walk_Loop.timeScale = 1.15; }
-    }
+      if (n.calm <= 0) npcGoHome(n);
+    } else if (n.state === 'flinch') {
+      // hands over the head for a beat, then run
+      n.t -= dt; if (n.t <= 0) npcFlee(n, n.from || P.pos);
+    } else if (n.state === 'cheer') {
+      n.t -= dt; n.yaw = dampAngle(n.yaw, Math.atan2(px - n.pos.x, pz - n.pos.z), 4, dt);
+      if (n.sayT > 0 && (n.sayT -= dt) <= 0) npcSay(n, pick(NB_LINES.cheer[crewKey] || NB_LINES.cheer.liberty));
+      if (n.t <= 0) npcGoHome(n);
+    } else if (n.state === 'fight') npcFight(n, dt, d);
     n.g.position.copy(n.pos); n.g.rotation.y = n.yaw;
     // animation level of detail: nearby neighbors every frame, distant ones every few frames
-    const every = d < 45 ? 1 : d < 90 ? 2 : 4;
+    const every = d < 45 || n.helper ? 1 : d < 90 ? 2 : 4;
     n.upd += dt;
     if ((NPC.frame + (n.scale * 1000 | 0)) % every === 0) { n.mixer.update(n.upd); n.upd = 0; }
   }
 }
-function resetNPCs() {
+function resetNPCs(run) {
+  for (const b of SAY.pool) { b.n = null; b.t = 0; b.el.classList.remove('on'); }
   for (const n of NPC.list) {
+    if (n.bat) npcDropBat(n); n.helper = false; n.pos.y = n.home ? n.home.y || 0 : 0;
     if (n.fixed) { npcPlace(n, n.home); continue; }
+    // a new run starts where the crew lives: bring the far-off neighbors in around the block
+    if (run && (!n.home || Math.hypot(n.home.x - P.pos.x, n.home.z - P.pos.z) > 70)) { npcRelocate(n, true); continue; }
     if (n.home && (n.state !== 'home')) npcPlace(n, n.home);
   }
+}
+
+/* ---- the block reacts: hands over heads at a blast, cheering when a wave's cleared, and a couple of neighbors grab bats once it gets bad ---- */
+const NPC_ONCE = new Set(['Hit_Head', 'Sword_Attack', 'Spell_Simple_Enter', 'Jump_Start']);
+const NB_LINES = {
+  cheer: { liberty: ['That’s right!', 'Get ’em outta here!', 'Liberty City!', 'We still here!', 'Run it back!', 'Not on 62nd!'],
+    haiti: ['Bravo!', 'Nou la!', 'Se sa!', 'Kenbe fèm!', 'Mèsi anpil!', 'Ayiti cheri!'],
+    havana: ['¡Eso!', '¡Tremendo!', '¡Dale!', '¡Qué bárbaro!', '¡Gracias, asere!', '¡Arriba la Calle Ocho!'] },
+  help: { liberty: ['I got you!', 'Not on my block!', 'Bring it!'], haiti: ['Mwen la avè w!', 'Ann ale!', 'Pa sou katye nou!'], havana: ['¡Aquí estoy!', '¡Vamos!', '¡No en mi barrio!'] },
+  scared: { liberty: ['Get inside!', 'Run!', 'Oh no, no, no!'], haiti: ['Kouri!', 'Bondye!', 'Antre lakay!'], havana: ['¡Ay, Dios mío!', '¡Corre!', '¡Mira eso!'] },
+};
+// speech bubbles: a handful of DOM labels pinned over neighbors' heads
+const SAY = { pool: [], v: new V3() };
+function npcSay(n, text, dur = 2.4) {
+  if (!n || !n.g.visible) return;
+  let b = SAY.pool.find(x => x.n === n && x.t > 0) || SAY.pool.find(x => x.t <= 0);
+  if (!b) {
+    if (SAY.pool.length >= (TOUCH ? 3 : 5)) return;
+    const el = document.createElement('div'); el.className = 'say'; ($('callout').parentElement || document.body).appendChild(el);
+    b = { el, n: null, t: 0 }; SAY.pool.push(b);
+  }
+  b.n = n; b.t = dur; b.el.textContent = text; b.el.classList.add('on');
+}
+function updateSay(dt) {
+  for (const b of SAY.pool) {
+    if (b.t <= 0) continue;
+    b.t -= dt; const n = b.n;
+    if (b.t <= 0 || !n || !n.g.visible || state !== 'play') { b.t = 0; b.el.classList.remove('on'); continue; }
+    SAY.v.set(n.pos.x, n.pos.y + 2.1, n.pos.z).project(camera);
+    const off = SAY.v.z > 1 || Math.abs(SAY.v.x) > 1.1 || Math.abs(SAY.v.y) > 1.1 || n.pos.distanceTo(P.pos) > 45;
+    b.el.style.visibility = off ? 'hidden' : '';
+    if (!off) b.el.style.transform = `translate(${((SAY.v.x + 1) / 2 * innerWidth).toFixed(1)}px, ${((1 - SAY.v.y) / 2 * innerHeight).toFixed(1)}px) translate(-50%, -100%)`;
+    if (b.t < .3) b.el.classList.remove('on');
+  }
+}
+function npcFlee(n, from) {
+  let ax = n.pos.x - from.x, az = n.pos.z - from.z; const l = Math.hypot(ax, az) || 1;
+  n.target = new V3(n.pos.x + ax / l * rr(14, 22) + rr(-4, 4), 0, n.pos.z + az / l * rr(14, 22) + rr(-4, 4));
+  n.state = 'flee'; n.t = rr(3, 5); if (n.chair) { scene.remove(n.chair); n.chair = null; }
+  npcPlay(n, 'Sprint_Loop', .2); n.acts.Sprint_Loop.timeScale = .75;
+}
+function npcGoHome(n) {
+  if (n.bat) npcDropBat(n);
+  n.helper = false;
+  n.state = 'return'; n.target = new V3(n.home.x, 0, n.home.z); npcPlay(n, 'Walk_Loop', .5); n.acts.Walk_Loop.timeScale = 1.15;
+}
+// an explosion nearby: people duck and cover their heads, then run from it
+function npcBlast(x, z, size) {
+  if (!NPC.list.length || state !== 'play') return;
+  const R = 14 + size * 10; let said = false;
+  for (const n of NPC.list) {
+    if (!n.home || !n.g.visible || n.helper || n.state === 'flinch') continue;
+    const d = Math.hypot(n.pos.x - x, n.pos.z - z); if (d > R) continue;
+    if (n.fixed) continue;   // the domino players hold their seats
+    if (n.chair) { scene.remove(n.chair); n.chair = null; }
+    n.state = 'flinch'; n.t = rr(.45, .8); n.from = new V3(x, 0, z); n.calm = 9;
+    n.cur = null; npcPlay(n, 'Hit_Head', .08);
+    if (!said && d < R * .7 && Math.random() < .5) { npcSay(n, pick(NB_LINES.scared[crewKey] || NB_LINES.scared.liberty)); said = true; }
+  }
+}
+// wave cleared: whoever's close comes out toward you and celebrates
+function npcCheer(big) {
+  if (!NPC.list.length) return;
+  const px = P.pos.x, pz = P.pos.z, L = NB_LINES.cheer[crewKey] || NB_LINES.cheer.liberty; let said = 0;
+  const near = NPC.list.filter(n => n.home && n.g.visible && n.state !== 'flee' && Math.hypot(n.pos.x - px, n.pos.z - pz) < (big ? 95 : 75)).sort(() => Math.random() - .5);
+  for (const n of near) {
+    const d = Math.hypot(n.pos.x - px, n.pos.z - pz);
+    if (n.fixed) { npcPlay(n, 'Sitting_Talking_Loop', .4); if (said < 1 && Math.random() < .4) { npcSay(n, pick(L), 2.6); said++; } continue; }
+    if (n.chair) { scene.remove(n.chair); n.chair = null; }
+    const a = Math.atan2(n.pos.x - px, n.pos.z - pz) + rr(-.5, .5), r = Math.min(d, rr(4.5, 8));
+    let tx = px + Math.sin(a) * r, tz = pz + Math.cos(a) * r; if (!freeSpot(tx, tz, .5)) { tx = n.pos.x; tz = n.pos.z; }
+    n.target = new V3(tx, 0, tz); n.state = 'cheerGo'; n.t = 12; n.cheerT = rr(5, 7.5) + (big ? 3 : 0);
+    n.sayT = said < (big ? 4 : 3) && Math.random() < .7 ? rr(.4, 3) : 0; if (n.sayT) said++;
+    n.cur = null; npcPlay(n, Math.hypot(tx - n.pos.x, tz - n.pos.z) > 1.5 ? 'Jog_Fwd_Loop' : 'Dance_Loop', .3);
+  }
+}
+// from wave 3, a neighbor or two grabs a bat and wades in next to you
+const batMesh = {
+  geo: mergeGeometries([new THREE.CylinderGeometry(.034, .019, .62, 8).translate(0, .43, 0), new THREE.CylinderGeometry(.019, .018, .22, 6).translate(0, .01, 0), new THREE.CylinderGeometry(.03, .03, .03, 8).translate(0, -.1, 0)]),
+  mat: new THREE.MeshStandardMaterial({ color: '#b98a55', roughness: .55 }),
+};
+function npcGiveBat(n) {
+  let hand = null; n.model.traverse(o => { if (o.isBone && o.name === 'hand_r') hand = o; }); if (!hand) return false;
+  const m = new THREE.Mesh(batMesh.geo, batMesh.mat); m.castShadow = !TOUCH;
+  m.quaternion.setFromUnitVectors(new V3(0, 1, 0), new V3(-1, 0, 0));
+  hand.updateWorldMatrix(true, false); m.scale.setScalar(n.scale / hand.getWorldScale(new V3()).x);
+  hand.add(m); n.bat = m; return true;
+}
+function npcDropBat(n) { if (n.bat) { if (n.bat.parent) n.bat.parent.remove(n.bat); n.bat = null; } }
+function npcRecruit(force) {
+  if (state !== 'play' || ((mode !== 'waves' || wave < 3 || !aliens.length) && !force)) return;
+  const max = TOUCH ? 1 : 2; if (NPC.list.filter(n => n.helper).length >= max || (!force && Math.random() > .3)) return;
+  const px = P.pos.x, pz = P.pos.z;
+  const c = NPC.list.filter(n => n.home && n.g.visible && !n.fixed && n.meta.role !== 'elder' && (n.state === 'home' || n.state === 'cower' || n.state === 'return') && Math.hypot(n.pos.x - px, n.pos.z - pz) < 40)
+    .sort((a, b) => Math.hypot(a.pos.x - px, a.pos.z - pz) - Math.hypot(b.pos.x - px, b.pos.z - pz))[0];
+  if (!c || !npcGiveBat(c)) return;
+  if (c.chair) { scene.remove(c.chair); c.chair = null; }
+  c.helper = true; c.state = 'fight'; c.foe = null; c.swing = 0; c.hitT = 0; c.seek = 0; c.pos.y = 0; c.cur = null; npcPlay(c, 'Sword_Idle', .3);
+  npcSay(c, pick(NB_LINES.help[crewKey] || NB_LINES.help.liberty), 2.6);
+}
+function npcFight(n, dt, dPlayer) {
+  // back the player up: go after the nearest alien that's close to them, not off on patrol
+  if ((n.seek -= dt) <= 0 || !n.foe || n.foe.hp <= 0 || !aliens.includes(n.foe)) {
+    n.seek = .6; n.foe = null; let bd = 1e9;
+    for (const a of aliens) {
+      if (a.state === 'burrow' || a.hp <= 0) continue;
+      if (Math.hypot(a.g.position.x - P.pos.x, a.g.position.z - P.pos.z) > 32) continue;
+      const da = Math.hypot(a.g.position.x - n.pos.x, a.g.position.z - n.pos.z); if (da < bd) { bd = da; n.foe = a; }
+    }
+  }
+  n.swing -= dt;
+  if (n.hitT > 0 && (n.hitT -= dt) <= 0 && n.foe) {
+    const f = n.foe, dx = f.g.position.x - n.pos.x, dz = f.g.position.z - n.pos.z, l = Math.hypot(dx, dz) || 1;
+    if (l < 2.4) {
+      dmgEnt(f, 16 + wave * 2);
+      if (!f.net && f.hp <= 0) killAlien(f, false); else if (f.vel) { f.vel.x += dx / l * 3; f.vel.z += dz / l * 3; }
+      if (dPlayer < 30) sfxThwack();
+    }
+  }
+  let goal = null, stop = 1.5;
+  if (n.foe) goal = n.foe.g.position;
+  else if (dPlayer > 6) { goal = P.pos; stop = 4.5; }
+  const face = goal || P.pos;
+  if (n.swing > .45) { /* mid-swing: plant the feet */ }
+  else if (goal) {
+    const tx = goal.x - n.pos.x, tz = goal.z - n.pos.z, l = Math.hypot(tx, tz);
+    if (l > stop) {
+      const step = Math.min(l - stop + .1, (n.foe ? 4.4 : 3.4) * dt); n.pos.x += tx / l * step; n.pos.z += tz / l * step; resolveCircle(n.pos, .3, s => s.y1 < .3);
+      const run = n.foe && l < 10 ? 'Sprint_Loop' : 'Jog_Fwd_Loop'; npcPlay(n, run, .2); if (run === 'Sprint_Loop') n.acts.Sprint_Loop.timeScale = .8;
+    } else if (n.foe && n.swing <= 0) { n.cur = null; npcPlay(n, 'Sword_Attack', .1); n.swing = 1.45; n.hitT = .5; }
+    else if (n.swing <= 0) npcPlay(n, 'Sword_Idle', .25);
+  } else if (n.swing <= 0) npcPlay(n, 'Sword_Idle', .3);
+  n.yaw = dampAngle(n.yaw, Math.atan2(face.x - n.pos.x, face.z - n.pos.z), 9, dt);
+  // keep out of the player's way
+  const pd = Math.hypot(n.pos.x - P.pos.x, n.pos.z - P.pos.z);
+  if (pd < 1 && pd > 0) { n.pos.x += (n.pos.x - P.pos.x) / pd * (1 - pd); n.pos.z += (n.pos.z - P.pos.z) / pd * (1 - pd); }
 }
 
 /* ================= assets: HDR skies and PBR surfaces ================= */
@@ -7918,7 +8091,7 @@ buildLoadout();
   const boot = () => { menu.classList.add('boot'); clearTimeout(boot.t); boot.t = setTimeout(() => menu.classList.remove('boot'), 1400); };
   new MutationObserver(() => { if (!menu.hidden) boot(); }).observe(menu, { attributes: true, attributeFilter: ['hidden'] }); boot();
 }
-window.__tc = { initAudio: () => initAudio(), setCrew: k => setCrew(k), MUSIC, muralMat, FXQ, buildPost: () => buildPost(), get godrays() { return godrays; }, applyMood: k => applyMood(k), MOODS, sun, get hbao() { return hbao; }, film, bloomFx, wetEffect, composer, THREE, nadeMesh, LOAD, setLoad: (s, k) => setLoad(s, k), NADES, FIREZ, ARC, throwNade: () => throwNade(), applyLoadout: () => applyLoadout(), PUFF, CASE, DECAL, DEBRIS, puff: (x, y, z, o) => puff(x, y, z, o), decal: (x, z, s, k) => decal(x, z, s, k), debris: (...a) => debris(...a), get camera() { return camera; }, WPN, GUNS, ROCKETS, nextWeapon: () => nextWeapon(), pickupWeapon: k => pickupWeapon(k), get rig() { return rig; }, SCOPE, CINE, netHit: (a, d) => netHit(a, d), CITY, cityStart: r => cityStart(r), SFX, AMB, mpQuick: () => mpQuick(), mpHit: (i, d) => mpHit(i, d), REC, achUnlock: k => achUnlock(k), MP, mpHost: () => mpHost(), mpJoin: (c, k) => mpJoin(c, k), GP, get mode() { return mode; }, V3, LASER, TBEAM, SWARM, inp, fireLaser: (a, b, c, o) => fireLaser(a, b, c, o), dropLoot: (p, k) => dropLoot(p, k), collectLoot: k => collectLoot(k), boomFX: (x, y, z, s, k) => boomFX(x, y, z, s, k), freeSpot: (x, z, r) => freeSpot(x, z, r), rayClear: (x, z, ex, ez) => { const o = new V3(x, 2, z), d = new V3(ex - x, 0, ez - z), L = d.length(); d.divideScalar(L); return rayWorld(o, d, L, false).t >= L - 6; }, DEST, CARS, smashCar: (c, d, s) => smashCar(c, d, s), NPC, FIGHT, PICK, SUPPLY, aliens, drones, get van() { return van; }, MUSIC, initAudio: () => initAudio(), MURALS, endRun: w => endRun(w), wetPass, MENU_CAM, get time() { return time; }, freeze: v => { FROZEN = v; clock.getDelta(); }, sim: (sec, st = 1 / 30) => { for (let t = 0; t < sec; t += st) tick(st); }, render: () => composer.render(), tick, play: (m, r) => play(m, r), dtMax: v => { DT_MAX = v; }, lockPR: v => { prLock = 1; pr = v; renderer.setPixelRatio(pr); composer.setSize(innerWidth, innerHeight, false); }, P, setCrew, applyMood, get state() { return state; }, get score() { return score; }, killAlien: a => killAlien(a, false), killDrone: d => killDrone(d, drones.indexOf(d)) };
+window.__tc = { NPCX: { cheer: b => npcCheer(b), blast: (x, z, k) => npcBlast(x, z, k), recruit: () => npcRecruit(true), porches: () => PORCH_SPOTS.length, spawnAlien: (b, x, z) => spawnAlien(b, x, z) }, initAudio: () => initAudio(), setCrew: k => setCrew(k), MUSIC, muralMat, FXQ, buildPost: () => buildPost(), get godrays() { return godrays; }, applyMood: k => applyMood(k), MOODS, sun, get hbao() { return hbao; }, film, bloomFx, wetEffect, composer, THREE, nadeMesh, LOAD, setLoad: (s, k) => setLoad(s, k), NADES, FIREZ, ARC, throwNade: () => throwNade(), applyLoadout: () => applyLoadout(), PUFF, CASE, DECAL, DEBRIS, puff: (x, y, z, o) => puff(x, y, z, o), decal: (x, z, s, k) => decal(x, z, s, k), debris: (...a) => debris(...a), get camera() { return camera; }, WPN, GUNS, ROCKETS, nextWeapon: () => nextWeapon(), pickupWeapon: k => pickupWeapon(k), get rig() { return rig; }, SCOPE, CINE, netHit: (a, d) => netHit(a, d), CITY, cityStart: r => cityStart(r), SFX, AMB, mpQuick: () => mpQuick(), mpHit: (i, d) => mpHit(i, d), REC, achUnlock: k => achUnlock(k), MP, mpHost: () => mpHost(), mpJoin: (c, k) => mpJoin(c, k), GP, get mode() { return mode; }, V3, LASER, TBEAM, SWARM, inp, fireLaser: (a, b, c, o) => fireLaser(a, b, c, o), dropLoot: (p, k) => dropLoot(p, k), collectLoot: k => collectLoot(k), boomFX: (x, y, z, s, k) => boomFX(x, y, z, s, k), freeSpot: (x, z, r) => freeSpot(x, z, r), rayClear: (x, z, ex, ez) => { const o = new V3(x, 2, z), d = new V3(ex - x, 0, ez - z), L = d.length(); d.divideScalar(L); return rayWorld(o, d, L, false).t >= L - 6; }, DEST, CARS, smashCar: (c, d, s) => smashCar(c, d, s), NPC, FIGHT, PICK, SUPPLY, aliens, drones, get van() { return van; }, MUSIC, initAudio: () => initAudio(), MURALS, endRun: w => endRun(w), wetPass, MENU_CAM, get time() { return time; }, freeze: v => { FROZEN = v; clock.getDelta(); }, sim: (sec, st = 1 / 30) => { for (let t = 0; t < sec; t += st) tick(st); }, render: () => composer.render(), tick, play: (m, r) => play(m, r), dtMax: v => { DT_MAX = v; }, lockPR: v => { prLock = 1; pr = v; renderer.setPixelRatio(pr); composer.setSize(innerWidth, innerHeight, false); }, P, setCrew, applyMood, get state() { return state; }, get score() { return score; }, killAlien: a => killAlien(a, false), killDrone: d => killDrone(d, drones.indexOf(d)) };
 $('play').disabled = false; $('playLbl').textContent = 'Hold the block'; $('miConvoy').disabled = false;
 menuSelect($('play'));
 </script>
