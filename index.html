@@ -2905,7 +2905,7 @@ function updateMusic(dt) {
   for (const [k, t] of Object.entries(MUSIC.tracks)) {
     const goal = document.hidden ? 0 : musicTarget(k);
     t.v = damp(t.v, goal, goal > t.v ? 1.6 : 2.4, dt);
-    if (t.gain) t.gain.gain.value = t.v * .8; else t.el.volume = muted ? 0 : clamp(t.v * .8, 0, 1);
+    if (t.gain) t.gain.gain.value = t.v * 1.05; else t.el.volume = muted ? 0 : clamp(t.v * 1.05, 0, 1);
     if (goal > 0 && t.el.paused) t.el.play().catch(() => {});
     else if (goal === 0 && t.v < .005 && !t.el.paused) t.el.pause();
   }
