@@ -2862,13 +2862,13 @@ function updateAmb(dt) {
 /* ---- music: one track for the front end, the longer one for the fight; crossfaded, streamed (not decoded into memory) ---- */
 const MUSIC = { tracks: {}, started: false, leg: 0 };
 const HOOD_SONG = { liberty: 'music_liberty', haiti: 'music_haiti', havana: 'music_havana' };
-function musicLegSrc() { return 'sfx/' + (MUSIC.leg ? HOOD_SONG[crewKey] || HOOD_SONG.liberty : 'music_game') + '.mp3'; }
+function musicLegSrc() { return 'sfx/' + (MUSIC.leg ? 'music_game' : HOOD_SONG[crewKey] || HOOD_SONG.liberty) + '.mp3'; }
 function initMusic() {
   if (MUSIC.started || !actx) return;
   MUSIC.started = true;
   for (const k of ['menu', 'game']) {
     const el = new Audio('sfx/music_' + k + '.mp3'); el.loop = k === 'menu'; el.preload = 'auto';
-    // the fight is a playlist: the main fight track, then the crew's own neighborhood song, then around again
+    // the fight is a playlist: the crew's own neighborhood song, then the main fight track, then around again
     if (k === 'game') { el.addEventListener('ended', () => { MUSIC.leg = (MUSIC.leg + 1) % 2; el.src = musicLegSrc(); el.play().catch(() => {}); }); }
     let gain = null;
     try { const src = actx.createMediaElementSource(el); gain = actx.createGain(); gain.gain.value = 0; src.connect(gain); gain.connect(master); } catch (e) { gain = null; el.volume = 0; }
@@ -2886,9 +2886,10 @@ let musicWasMenu = true;
 function updateMusic(dt) {
   if (!MUSIC.started) return;
   const menuish = state === 'menu' || state === 'dead';
-  if (!menuish && musicWasMenu && MUSIC.tracks.game) {   // every run starts the playlist from the top of the fight track
-    const el = MUSIC.tracks.game.el;
-    if (MUSIC.leg) { MUSIC.leg = 0; el.src = musicLegSrc(); } else { try { el.currentTime = 0; } catch (e) {} }
+  if (!menuish && musicWasMenu && MUSIC.tracks.game) {   // every run starts the playlist from the top of the crew's neighborhood song
+    const el = MUSIC.tracks.game.el; MUSIC.leg = 0;
+    const want = musicLegSrc();
+    if (!el.src.endsWith(want)) el.src = want; else { try { el.currentTime = 0; } catch (e) {} }
   }
   musicWasMenu = menuish;
   for (const [k, t] of Object.entries(MUSIC.tracks)) {
