@@ -1337,6 +1337,139 @@ function muralAtlasTex() {
 const muralMat = new THREE.MeshStandardMaterial({ roughness: .88, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 TILE_MATS.mural = [muralMat, false, true];
 
+
+/* ================= street dressing: poles and wires on every block, crosswalks, weeds, hydrants ================= */
+// Runs once while the city is built, with its own random stream. Adds to the map's own lists (poles, props) so the
+// existing builders place the models, colliders and wires.
+const GRASS = (() => {
+  const t = tex(256, 128, g => {
+    g.clearRect(0, 0, 256, 128);
+    for (let k = 0; k < 70; k++) {
+      const x = 10 + Math.random() * 236, h = 40 + Math.random() * 85, lean = (Math.random() - .5) * 40, w = 2 + Math.random() * 3.5;
+      const gr = g.createLinearGradient(0, 128, 0, 128 - h); gr.addColorStop(0, '#56652f'); gr.addColorStop(.5, ['#7f9c3c', '#98a64a', '#a9a35a', '#6f8f38'][k % 4]); gr.addColorStop(1, '#d6cf8a');
+      g.fillStyle = gr; g.beginPath(); g.moveTo(x - w, 128); g.quadraticCurveTo(x + lean * .4, 128 - h * .6, x + lean, 128 - h); g.quadraticCurveTo(x + lean * .4 + w * .3, 128 - h * .55, x + w, 128); g.fill();
+    }
+  }, { wrap: false });
+  const mats = ['#ffffff', '#f2e6a6', '#d9e8b0'].map(c => new THREE.MeshStandardMaterial({ map: t, color: c, alphaTest: .45, side: THREE.DoubleSide, roughness: 1, emissive: new THREE.Color(c).multiplyScalar(.05), emissiveMap: t }));
+  const quads = [];
+  for (let k = 0; k < 3; k++) {
+    const a = k * Math.PI / 3, cx = Math.cos(a) * .32, cz = Math.sin(a) * .32;
+    const p = new THREE.PlaneGeometry(.64, .34); p.translate(0, .17, 0); p.rotateY(a); quads.push(p);
+  }
+  const geo = mergeGeometries(quads);
+  // bend the normals upward so a clump is lit like the ground under it, not like a vertical card
+  const nn = geo.attributes.normal; for (let i = 0; i < nn.count; i++) nn.setXYZ(i, nn.getX(i) * .3, .95, nn.getZ(i) * .3);
+  return { geo, mats };
+})();
+// Window sills and lintels in relief, placed where the facade texture paints its windows (every 4 m, centred at 2 m
+// within each 16 m texture repeat; one row per floor). Storefronts and doors on the ground floor are left alone.
+function trimWindows(pg, ax, az, dx, dz, L, acc, floors, wallH, kind, sill) {
+  if (L < 2.2) return;
+  const house = kind === 1, fh = wallH / floors, ww = house ? 1.85 : 1.75, vb = house ? .32 : .367, vt = house ? .758 : .773, nx = -dz, nz = dx;
+  for (let t = ((2 - acc % 4) % 4 + 4) % 4; t <= L - .2; t += 4) {
+    if (t - ww / 2 < .15 || t + ww / 2 > L - .15) continue;
+    const kk = Math.floor(((acc + t) % 16) / 4), cx = ax + dx * t, cz = az + dz * t, sx = cx - dx * ww / 2, sz = cz - dz * ww / 2;
+    for (let f = 0; f < floors; f++) {
+      if (f === 0 && ((kind === 0 || kind === 3) || (house && kk === 2) || (kind === 2 && kk === 1))) continue;
+      const y0 = f * fh + vb * fh, y1 = f * fh + vt * fh;
+      prism(pg, oboxPl(sx - dx * .06 + nx * .08, sz - dz * .06 + nz * .08, dx, dz, ww + .12, .17), y0 - .09, y0, sill);
+      if (!TOUCH) prism(pg, oboxPl(sx + nx * .05, sz + nz * .05, dx, dz, ww, .1), y1, y1 + .08, sill);
+    }
+  }
+}
+// Overcast brings a storm: sheet lightning flickers the sky and the street, thunder rolls in a moment later
+const STORM = { t: 6, f: 0, base: 0 };
+function stormTick(dt) {
+  if (settings.mood !== 'overcast' || state === 'menu') { if (STORM.f > 0) { STORM.f = 0; hemi.intensity = STORM.base || hemi.intensity; } return; }
+  STORM.t -= dt;
+  if (STORM.t <= 0 && STORM.f <= 0) {
+    STORM.t = rr(7, 18); STORM.f = .55; STORM.base = hemi.intensity;
+    const d = rr(400, 1200); playSfx('xboom' + (1 + Math.floor(Math.random() * 3)), { vol: .35, rate: rr(.45, .6), lp: 500, delay: d / 900 });
+  }
+  if (STORM.f > 0) {
+    STORM.f -= dt;
+    const k = STORM.f > 0 ? (Math.sin(STORM.f * 60) > .2 ? 1 : .25) * Math.min(1, STORM.f * 3) : 0;
+    hemi.intensity = STORM.base + k * 1.6; domeMat.uniforms.glow.value = .05 + k * 2;
+    if (STORM.f <= 0) { hemi.intensity = STORM.base; domeMat.uniforms.glow.value = .05; }
+  }
+}
+function densifyStreets(M, bp) {
+  let ds = 4242;
+  const R = () => { ds = (ds + 0x6D2B79F5) | 0; let t = Math.imul(ds ^ (ds >>> 15), 1 | ds); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const RR = (a, b) => a + (b - a) * R();
+  const roads = MAP.roads.filter(r => r.t >= 2);
+  const inDistrict = (x, z) => Object.values(M.chunks).some(([a, b, c, d]) => x > a && x < c && z > b && z < d);
+  const solidAt = (x, z, r) => insideSolid(x, 1, z) || insideSolid(x + r, 1, z) || insideSolid(x - r, 1, z) || insideSolid(x, 1, z + r) || insideSolid(x, 1, z - r);
+  // existing poles, so new lines don't double up on streets that already have them
+  const PG = 16, poleSet = new Map(), pk = (x, z) => Math.floor(x / PG) + ',' + Math.floor(z / PG);
+  const addP = (x, z) => { const k = pk(x, z); let a = poleSet.get(k); if (!a) poleSet.set(k, a = []); a.push(x, z); };
+  for (const ch of M.poles) for (const [x, z] of ch) addP(x, z);
+  const nearPole = (x, z) => { const cx = Math.floor(x / PG), cz = Math.floor(z / PG); for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const l = poleSet.get((cx + a) + ',' + (cz + b)); if (l) for (let i = 0; i < l.length; i += 2) if (Math.hypot(l[i] - x, l[i + 1] - z) < 13) return true; } return false; };
+  const STEP = TOUCH ? 38 : 32;
+  let nPoles = 0, nHyd = 0, nWalk = 0, nWeed = 0; const WHY = {};
+  const weeds = [[], [], []];
+  for (const r of roads) {
+    const pl = r.pl, hw = r.w / 2, side = R() < .5 ? 1 : -1;
+    let chain = [], carry = RR(0, STEP), hyd = RR(20, 90);
+    const flush = () => { if (chain.length >= 2) { M.poles.push(chain); for (const [x, z] of chain) addP(x, z); nPoles += chain.length; } chain = []; };
+    for (let i = 0; i + 3 < pl.length; i += 2) {
+      const ax = pl[i], az = pl[i + 1], bx = pl[i + 2], bz = pl[i + 3], L = Math.hypot(bx - ax, bz - az); if (L < .5) continue;
+      const dx = (bx - ax) / L, dz = (bz - az) / L, nx = -dz, nz = dx;
+      // utility poles on one side, at the kerb
+      for (let s = carry; s < L; s += STEP) {
+        const off = hw + 1.0, x = ax + dx * s + nx * off * side, z = az + dz * s + nz * off * side;
+        const why = !inDistrict(x, z) ? 'd' : nearPole(x, z) ? 'p' : solidAt(x, z, .4) ? 's' : onAnyRoad(x, z, -.2) ? 'r' : ''; WHY[why] = (WHY[why] || 0) + 1;
+        if (why) { flush(); continue; }
+        if (chain.length && Math.hypot(x - chain[chain.length - 1][0], z - chain[chain.length - 1][1]) > 45) flush();
+        chain.push([x, z]);
+      }
+      carry = (carry - L) % STEP; if (carry < 0) carry += STEP;
+      // a hydrant every block or so, on the other side
+      for (hyd -= L; hyd < 0; hyd += RR(80, 140)) {
+        const s = L + hyd, x = ax + dx * s - nx * (hw + .7) * side, z = az + dz * s - nz * (hw + .7) * side;
+        if (s > 0 && inDistrict(x, z) && !solidAt(x, z, .4) && !onAnyRoad(x, z, -.2)) { M.props.hydrant.push([x, z, Math.atan2(dx, dz)]); nHyd++; }
+      }
+      // weeds in the verge and at the back of the sidewalk, thicker in Liberty City and Little Haiti
+      const dens = (TOUCH ? .5 : 1) * (inDistrict(ax, az) ? 1 : 0);
+      for (let s = RR(0, 2); s < L && dens > 0; s += RR(1.6, 3.4) / dens) {
+        for (const sd of [-1, 1]) {
+          if (R() < .35) continue;
+          const band = R() < .6 ? hw + RR(1.2, 2.2) : hw + RR(3.3, 4.2), x = ax + dx * s + nx * band * sd, z = az + dz * s + nz * band * sd;
+          if (solidAt(x, z, .1) || onAnyRoad(x, z, .05)) continue;
+          weeds[Math.floor(R() * 3)].push({ x, z, yaw: R() * 6.28, s: RR(.7, 1.5) }); nWeed++;
+          if (R() < .4) weeds[Math.floor(R() * 3)].push({ x: x + RR(-.5, .5), z: z + RR(-.5, .5), yaw: R() * 6.28, s: RR(.5, 1.1) });
+        }
+      }
+    }
+    flush();
+  }
+  // crosswalks: zebra stripes across each street where three or more meet
+  const nodes = new Map(), nk = (x, z) => Math.round(x * 2) + ',' + Math.round(z * 2);
+  roads.forEach((r, ri) => { const pl = r.pl; for (let j = 0; j < pl.length; j += 2) { const k = nk(pl[j], pl[j + 1]); let a = nodes.get(k); if (!a) nodes.set(k, a = []); a.push([ri, j]); } });
+  const white = col('#e4e0d6');
+  for (const list of nodes.values()) {
+    const arms = [];
+    for (const [ri, j] of list) { const pl = roads[ri].pl; if (j > 0) arms.push([ri, j, j - 2]); if (j + 2 < pl.length) arms.push([ri, j, j + 2]); }
+    if (arms.length < 3) continue;
+    const [r0, j0] = list[0], x0 = roads[r0].pl[j0], z0 = roads[r0].pl[j0 + 1];
+    if (!inDistrict(x0, z0) || R() < .25) continue;
+    const maxW = Math.max(...arms.map(([ri]) => roads[ri].w));
+    for (const [ri, j, jn] of arms) {
+      const r = roads[ri], pl = r.pl, ex = pl[jn] - pl[j], ez = pl[jn + 1] - pl[j + 1], L = Math.hypot(ex, ez); if (L < maxW / 2 + 5) continue;
+      const dx = ex / L, dz = ez / L, nx = -dz, nz = dx, d0 = maxW / 2 + 2.4, cx = x0 + dx * d0, cz = z0 + dz * d0, mg = tileGB(cx, cz, 'marks');
+      for (let o = -r.w / 2 + .5; o < r.w / 2 - .4; o += 1.05) {
+        const sx = cx + nx * o - dx * 1.3, sz = cz + nz * o - dz * 1.3;
+        prism(mg, oboxPl(sx, sz, dx, dz, 2.6, .5), .016, .028, white);
+      }
+      // stop line
+      prism(mg, oboxPl(cx + dx * 1.9 - nx * r.w / 2, cz + dz * 1.9 - nz * r.w / 2, nx, nz, r.w / 2, .3), .016, .028, white);
+      nWalk++; { const dd = Math.hypot(cx - M.start[0], cz - M.start[1]); if (!window.__cw || dd < window.__cw[2]) window.__cw = [cx + dx * 14 + nx * 2, cz + dz * 14 + nz * 2, dd, Math.atan2(dx, dz)]; }
+    }
+  }
+  weeds.forEach((list, k) => { if (list.length) scatterModel([{ geo: GRASS.geo, mat: GRASS.mats[k] }], list, { cast: false, draw: { cell: 64, dist: TOUCH ? 70 : 120 } }); });
+  window.__streets = { nPoles, nHyd, nWalk, nWeed, WHY };
+}
+
 function buildDetails(M, bp) {
   let ds = 911;
   const R = () => { ds = (ds + 0x6D2B79F5) | 0; let t = Math.imul(ds ^ (ds >>> 15), 1 | ds); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -1418,6 +1551,17 @@ function buildDetails(M, bp) {
         // drip stains under the AC units come from the wall grime shader; a dish on the roof edge
         if (R() < .35) { const t = RR(1, w.L - 1), x = w.ax + w.dx * t + w.nx * .3, z = w.az + w.dz * t + w.nz * .3; prism(pg, rectPl(x - .04, z - .04, x + .04, z + .04), h - .1, h + .7, col('#8a8d90')); prism(pg, oboxPl(x - w.dx * .35, z - w.dz * .35, w.dx, w.dz, .7, .12), h + .45, h + 1.1, col('#e8e6e0')); }
       }
+    }
+    // --- houses: a mailbox on a post by the kerb, bins out for collection ---
+    if (kind === 1 && front && front.st >= 6) {
+      const w = front, sd = R() < .5 ? -1 : 1, ox = w.mx + w.dx * sd * RR(1, w.L / 2 - .5), oz = w.mz + w.dz * sd * RR(1, w.L / 2 - .5), d = w.st - 2.6;
+      const mx = ox + w.nx * d, mz = oz + w.nz * d;
+      if (R() < .55 && !onAnyRoad(mx, mz, .2)) {
+        prism(pg, rectPl(mx - .05, mz - .05, mx + .05, mz + .05), 0, 1.05, col('#5a4a3a'));
+        prism(pg, oboxPl(mx - w.nx * .24, mz - w.nz * .24, w.nx, w.nz, .48, .22), 1.05, 1.27, col(pick(['#2a2c2e', '#cfcac0', '#3b5f8a', '#8a2f2a'])));
+        if (R() < .5) box(pg, mx + w.nx * .05 + w.dx * .1, mz + w.nz * .05 + w.dz * .1, w.nx, w.nz, .04, .03, 1.27, 1.42, '#d23a2e');
+      }
+      if (R() < .35) { const bx = mx + w.dx * 1.2, bz = mz + w.dz * 1.2; if (!onAnyRoad(bx, bz, .3)) M.props.bin.push([bx, bz, Math.atan2(w.nx, w.nz) + RR(-.4, .4)]); }
     }
     // --- houses: window AC units and the odd porch light ---
     if (kind === 1 && front && front.L >= 5 && R() < .45) {
@@ -1594,6 +1738,7 @@ function buildWorld(M) {
       const ax = pl[2 * k], az = pl[2 * k + 1], bx = pl[(2 * k + 2) % pl.length], bz = pl[(2 * k + 3) % pl.length], L = Math.hypot(bx - ax, bz - az);
       if (L < .05) continue;
       fg.quad([ax, 0, az], [bx, 0, bz], [bx, wallH, bz], [ax, wallH, az], [-(bz - az) / L, 0, (bx - ax) / L], [acc / 16, 0, (acc + L) / 16, 0, (acc + L) / 16, floors, acc / 16, floors], null, cxy);
+      trimWindows(TG('props'), ax, az, (bx - ax) / L, (bz - az) / L, L, acc, floors, wallH, kind, col(PASTELS[cell][1]).lerp(col('#ece6da'), .35));
       acc += L;
     }
     let top = wallH;
@@ -1652,8 +1797,9 @@ function buildWorld(M) {
     addCollider({ x0: x - .15, x1: x + .15, z0: z - .15, z1: z + .15, y1: 7.6 });
   }
   buildParkedCars(M.cars);
-  buildDressing(M);
+  densifyStreets(M, bp);
   buildDetails(M, bp);
+  buildDressing(M);
 
   // Storefront signs on commercial faces along the main streets (one merged mesh per sign design)
   buildSigns(M.signs);
@@ -6714,7 +6860,7 @@ function tick(dt) {
   muzzleLight.intensity *= Math.exp(-dt * 40); boomLight.intensity *= Math.exp(-dt * 7);
   if (flash.visible && time - P.lastFire > .035) flash.visible = false;
   if (ship) beamMat.uniforms.uTime.value = time;
-  duskSkyMat.uniforms.uTime.value = time; domeMat.uniforms.uTime.value = time; gradePass.uniforms.uTime.value = time; if (dofPass) { dofPass.enabled = state === 'menu' && FXQ.high; if (dofPass.enabled && rig) dof.target.set(rig.g.position.x, rig.g.position.y + 1.35, rig.g.position.z); } wetPass.uniforms.uTime.value = time;
+  duskSkyMat.uniforms.uTime.value = time; domeMat.uniforms.uTime.value = time; gradePass.uniforms.uTime.value = time; stormTick(dt); if (dofPass) { dofPass.enabled = state === 'menu' && FXQ.high; if (dofPass.enabled && rig) dof.target.set(rig.g.position.x, rig.g.position.y + 1.35, rig.g.position.z); } wetPass.uniforms.uTime.value = time;
   if (ship && !BOSS.active && !BOSS.dying) { const so = state === 'menu' ? SHIP_MENU : SHIP_PLAY; ship.rotation.y += dt * .03; ship.position.y = damp(ship.position.y, so[1] + Math.sin(time * .4) * 1.5, .25, dt); ship.position.x = damp(ship.position.x, P.pos.x + so[0], .08, dt); ship.position.z = damp(ship.position.z, P.pos.z + so[2], .08, dt); beamMat.uniforms.uTime.value = time; }
   updateCamera(dt);
   // soft warm fill near the player between muzzle flashes, so the hero and the truck don't go black against the sunset
@@ -7055,7 +7201,7 @@ function heroDeath() {
 }
 
 /* ---------- neighbors: residents hanging out, walking the block, and running when the aliens show up ---------- */
-const NPC = { tpl: [], list: [], max: TOUCH ? 12 : 24, spots: [], seats: [], t: 0, frame: 0 };
+const NPC = { tpl: [], list: [], max: TOUCH ? 16 : 32, spots: [], seats: [], t: 0, frame: 0 };
 const chairGeo = (() => {
   const parts = [new THREE.BoxGeometry(.46, .04, .44).translate(0, .45, 0), new THREE.BoxGeometry(.46, .5, .04).translate(0, .72, -.22).rotateX(-.12)];
   for (const [x, z] of [[-.2, -.19], [.2, -.19], [-.2, .19], [.2, .19]]) parts.push(new THREE.CylinderGeometry(.018, .022, .45, 5).translate(x, .225, z));
