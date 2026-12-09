@@ -792,26 +792,21 @@ class WetEffect extends FX.Effect {
       if (any(isnan(base)) || any(isinf(base))) base = vec4(0., 0., 0., 1.);
       base.rgb = min(base.rgb, vec3(600.));
       float mark = base.a; base.a = 1.;
-      if (depth >= .99999 || wet <= 0.) { outputColor = base; return; }
-      vec3 wp = worldAt(uv, depth);
-      vec3 n = normalize(cross(dFdx(wp), dFdy(wp)));
-      if (wp.y > .32 || abs(n.y) < .9) { outputColor = base; return; }
-      float dist = length(wp - camPos);
-      float pool = wvn(wp.xz * .09) * .65 + wvn(wp.xz * .31) * .35;
-      float puddle = smoothstep(.40, .58, pool);
-      float asphalt = mark < .45 ? 1. : mark < .8 ? .5 : 0.;
-      float wetness = mix(.4, 1., puddle) * asphalt * wet * (1. - smoothstep(70., 160., dist));
+      if (mark > .9 || wet <= 0.) { outputColor = base; return; }
+      float wetness = clamp((mark - .1) / .5, 0., 1.) * wet, puddle = clamp((wetness - .4) / .6, 0., 1.);
       if (wetness < .01) { outputColor = base; return; }
-      vec3 V = normalize(wp - camPos);
-      vec2 rip = (vec2(wvn(wp.xz * 2.1 + uTime * .7), wvn(wp.zx * 2.3 - uTime * .6)) - .5) * mix(.045, .008, puddle);
+      vec4 vv = invProj * vec4(uv * 2. - 1., 1., 1.); vec3 V = normalize(mat3(camWorld) * (vv.xyz / vv.w));
+      vec2 rip = (vec2(wvn(uv * vec2(90., 60.) + uTime * .7), wvn(uv * vec2(70., 95.) - uTime * .6)) - .5) * mix(.03, .006, puddle);
       vec3 R = normalize(reflect(V, vec3(0., 1., 0.)) + vec3(rip.x, 0., rip.y));
       float fres = .05 + .95 * pow(1. - clamp(-V.y, 0., 1.), 5.);
-      vec3 refl = mix(skyLo, skyHi, smoothstep(.0, .5, R.y)) * .55;
+      // the sky only shows in the standing water; damp asphalt just darkens
+      vec3 refl = mix(skyLo, skyHi, smoothstep(.0, .5, R.y)) * .55 * mix(.1, 1., puddle);
       float hit = 0.;
 #if STEPS > 0
+      vec3 wp = worldAt(uv, depth);
       float t = .25, stepL = .3;
       vec2 huv = vec2(0.);
-      for (int i = 0; i < STEPS; i++) {
+      for (int i = 0; i < STEPS && depth < .99999; i++) {
         vec3 p = wp + R * t;
         vec4 c = proj * view * vec4(p, 1.); if (c.w < .05) break;
         vec2 su = c.xy / c.w * .5 + .5;
@@ -890,7 +885,7 @@ class FilmEffect extends FX.Effect {
       col *= mix(vec3(.98, 1., 1.03), vec3(1. + .045 * warm, 1., 1. - .09 * warm), smoothstep(.12, .7, l));
       col = mix(col, col * vec3(.88, .97, 1.12), (1. - smoothstep(0., .38, l)) * .7);
       col = col * (1. - lift) + vec3(.009, .008, .014) * lift / .012;
-      col = mix(col, col * col * (3. - 2. * col), .3);
+      col = mix(col, col * col * (3. - 2. * col), .42);
       col = mix(vec3(dot(col, vec3(.2126, .7152, .0722))), col, sat);
       col *= tint;
       col *= 1. - vig * smoothstep(.12, .75, r2 * 1.9);
@@ -902,8 +897,8 @@ class FilmEffect extends FX.Effect {
       col += vec3((a - 1.) * 1.35) * grain * resp;
       outputColor = vec4(toL(clamp(col, 0., 1.)), 1.);
     }`, {
-      uniforms: new Map([['exposure', new THREE.Uniform(1)], ['uTime', new THREE.Uniform(0)], ['ca', new THREE.Uniform(.011)], ['grain', new THREE.Uniform(.045)], ['vig', new THREE.Uniform(.42)],
-        ['sat', new THREE.Uniform(1.12)], ['warm', new THREE.Uniform(1)], ['lift', new THREE.Uniform(.004)], ['tint', new THREE.Uniform(new THREE.Vector3(1, 1, 1))]]),
+      uniforms: new Map([['exposure', new THREE.Uniform(1)], ['uTime', new THREE.Uniform(0)], ['ca', new THREE.Uniform(TOUCH ? .006 : .011)], ['grain', new THREE.Uniform(TOUCH ? .022 : .04)], ['vig', new THREE.Uniform(TOUCH ? .28 : .38)],
+        ['sat', new THREE.Uniform(1.16)], ['warm', new THREE.Uniform(1)], ['lift', new THREE.Uniform(.004)], ['tint', new THREE.Uniform(new THREE.Vector3(1, 1, 1))]]),
     });
   }
 }
@@ -1192,7 +1187,7 @@ function reversePl(pl) { const out = []; for (let i = pl.length - 2; i >= 0; i -
 
 /* ================= surface materials ================= */
 const roadMat = new THREE.MeshStandardMaterial({ map: asphaltMap, roughnessMap: asphaltRough, roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-const walkMat = new THREE.MeshStandardMaterial({ map: sidewalkMap, roughness: .9, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+const walkMat = new THREE.MeshStandardMaterial({ map: sidewalkMap, color: '#b9b3aa', roughness: .9, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
 const marksMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .7, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
 const parkMat = new THREE.MeshStandardMaterial({ map: groundMap, color: '#a4c47a', roughness: .95, polygonOffset: true, polygonOffsetFactor: -.5, polygonOffsetUnits: -.5 });
 const lotMat = new THREE.MeshStandardMaterial({ map: asphaltMap, color: '#b9b4ae', roughness: .9, polygonOffset: true, polygonOffsetFactor: -.5, polygonOffsetUnits: -.5 });
@@ -1224,12 +1219,29 @@ const ironTex = tex(128, 128, g => {
 const fenceChainMat = new THREE.MeshStandardMaterial({ map: chainTex, alphaTest: .5, side: THREE.DoubleSide, metalness: .6, roughness: .45 });
 const fenceIronMat = new THREE.MeshStandardMaterial({ map: ironTex, alphaTest: .5, side: THREE.DoubleSide, roughness: .5 });
 const vergeMat = new THREE.MeshStandardMaterial({ map: groundMap, color: '#9fbf6e', roughness: .95, polygonOffset: true, polygonOffsetFactor: -1.5, polygonOffsetUnits: -1.5 });
-const curbMat = new THREE.MeshStandardMaterial({ map: sidewalkMap, color: '#d6d2ca', roughness: .9, polygonOffset: true, polygonOffsetFactor: -1.8, polygonOffsetUnits: -1.8 });
+const curbMat = new THREE.MeshStandardMaterial({ map: sidewalkMap, color: '#c2bcb2', roughness: .9, polygonOffset: true, polygonOffsetFactor: -1.8, polygonOffsetUnits: -1.8 });
 const SURF = {};
 // Ground materials tag themselves in the alpha channel so the wet-street pass knows asphalt (wet) from sidewalk (damp) and grass (dry)
+// Each ground material works out its own wetness from its world position (big puddles on asphalt, a damp sheen on
+// sidewalks) and hands it to the wet-street pass in the alpha channel: 1 = dry, 0.1-0.6 = how wet. Doing it here, not
+// from the depth buffer, keeps the puddles smooth on phones, whose depth buffers are too coarse for it.
 function wetMark(m, a) {
-  const prev = m.onBeforeCompile;
-  m.onBeforeCompile = (sh, r) => { if (prev) prev.call(m, sh, r); sh.fragmentShader = sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n  gl_FragColor.a = ' + a.toFixed(2) + ';'); };
+  const prev = m.onBeforeCompile, surf = a < .45 ? 1 : a < .8 ? .5 : 0;
+  m.onBeforeCompile = (sh, r) => {
+    if (prev) prev.call(m, sh, r);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWW;').replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+varying vec3 vWW;
+float wmH(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float wmN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(wmH(i), wmH(i + vec2(1, 0)), f.x), mix(wmH(i + vec2(0, 1)), wmH(i + vec2(1, 1)), f.x), f.y); }`)
+      .replace('#include <dithering_fragment>', `#include <dithering_fragment>
+  {
+    float pool = wmN(vWW.xz * .09) * .65 + wmN(vWW.xz * .31) * .35;
+    float puddle = smoothstep(.47, .6, pool);
+    float wetv = mix(.4, 1., puddle) * ${surf.toFixed(2)} * (1. - smoothstep(70., 160., length(vWW - cameraPosition)));
+    gl_FragColor.a = wetv > .005 ? .1 + .5 * wetv : 1.;
+  }`);
+  };
   const pk = m.customProgramCacheKey.bind(m); m.customProgramCacheKey = () => pk() + '|wet' + a;
 }
 // Ground wear in world space, so no two blocks look alike: oil stains and tyre-darkened lanes, sun-bleached dust,
@@ -1257,12 +1269,12 @@ float gmStain;`).replace('#include <map_fragment>', `#include <map_fragment>
   float cn = gmF(w * .22 + 5.), cw = fwidth(cn) * 1.1 + .0015;
   float crack = (1. - smoothstep(0., cw, abs(cn - .5))) * smoothstep(.45, .7, gmN(w * .05 + 3.)) * ${o.crack.toFixed(2)};
   diffuseColor.rgb *= 1. - crack * .65;
-}`).replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, roughnessFactor * .45, gmStain);');
+}`).replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = max(roughnessFactor, ' + (o.rough || 0).toFixed(2) + ');\n  roughnessFactor = mix(roughnessFactor, roughnessFactor * .45, gmStain);');
   };
-  const pk = m.customProgramCacheKey.bind(m); m.customProgramCacheKey = () => pk() + '|grime' + o.stain + o.dust + o.crack;
+  const pk = m.customProgramCacheKey.bind(m); m.customProgramCacheKey = () => pk() + '|grime' + o.stain + o.dust + o.crack + (o.rough || 0);
 }
-grime(roadMat, { stain: .85, dust: .35, crack: 1 }); grime(lotMat, { stain: 1, dust: .5, crack: .8 });
-grime(walkMat, { stain: .45, dust: .4, crack: .9 }); grime(curbMat, { stain: .55, dust: .3, crack: .5 });
+grime(roadMat, { stain: .85, dust: .35, crack: 1, rough: .92 }); grime(lotMat, { stain: 1, dust: .5, crack: .8, rough: .92 });
+grime(walkMat, { stain: .45, dust: .4, crack: .9, rough: .9 }); grime(curbMat, { stain: .55, dust: .3, crack: .5, rough: .9 });
 grime(parkMat, { stain: .3, dust: .9, crack: 0 }); grime(vergeMat, { stain: .3, dust: .9, crack: 0 });
 wetMark(roadMat, .25); wetMark(lotMat, .25); wetMark(marksMat, .3); wetMark(walkMat, .6); wetMark(curbMat, .6);
 const graffitiMat = new THREE.MeshStandardMaterial({ alphaTest: .5, roughness: .75, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
@@ -6702,7 +6714,7 @@ function tick(dt) {
   muzzleLight.intensity *= Math.exp(-dt * 40); boomLight.intensity *= Math.exp(-dt * 7);
   if (flash.visible && time - P.lastFire > .035) flash.visible = false;
   if (ship) beamMat.uniforms.uTime.value = time;
-  duskSkyMat.uniforms.uTime.value = time; gradePass.uniforms.uTime.value = time; if (dofPass) { dofPass.enabled = state === 'menu' && FXQ.high; if (dofPass.enabled && rig) dof.target.set(rig.g.position.x, rig.g.position.y + 1.35, rig.g.position.z); } wetPass.uniforms.uTime.value = time;
+  duskSkyMat.uniforms.uTime.value = time; domeMat.uniforms.uTime.value = time; gradePass.uniforms.uTime.value = time; if (dofPass) { dofPass.enabled = state === 'menu' && FXQ.high; if (dofPass.enabled && rig) dof.target.set(rig.g.position.x, rig.g.position.y + 1.35, rig.g.position.z); } wetPass.uniforms.uTime.value = time;
   if (ship && !BOSS.active && !BOSS.dying) { const so = state === 'menu' ? SHIP_MENU : SHIP_PLAY; ship.rotation.y += dt * .03; ship.position.y = damp(ship.position.y, so[1] + Math.sin(time * .4) * 1.5, .25, dt); ship.position.x = damp(ship.position.x, P.pos.x + so[0], .08, dt); ship.position.z = damp(ship.position.z, P.pos.z + so[2], .08, dt); beamMat.uniforms.uTime.value = time; }
   updateCamera(dt);
   // soft warm fill near the player between muzzle flashes, so the hero and the truck don't go black against the sunset
@@ -7282,21 +7294,36 @@ async function loadSurfaces() {
 }
 // Time of day: each mood lights the city from one of the HDRIs; sunset also shows its sky as the backdrop
 const MOODS = {
-  dusk: { proc: true, light: 3.4, lightCol: '#ff9a58', hemi: .5, hemiSky: '#5262c8', hemiGround: '#2a1622', envI: .62, exp: .72, fogD: .0027, fogCol: [.28, .11, .22], win: 2.4, bloomT: 1.0, sunAz: 62, sunEl: 10.5 },
-  sunset: { bg: true, minEl: 8.5, light: 3.4, lightCol: '#ffb874', hemi: .3, envI: .7, exp: .6, fogD: .0036, win: 1.5, bgI: .6, bloomT: .9 },
-  afternoon: { bg: false, minEl: 32, light: 3.1, hemi: .3, envI: 1.5, exp: .78, fogD: .0024, win: .3, zenith: '#3f72c2', horizon: '#dcc6a2', glow: .55, bloomT: 2.6 },
-  midday: { bg: false, minEl: 58, light: 2.9, hemi: .2, envI: .6, exp: .55, fogD: .002, win: .12, zenith: '#2f62ad', horizon: '#aac2db', glow: .4, bloomT: 2.4 },
-  overcast: { bg: false, minEl: 45, light: .55, hemi: .45, envI: 1.4, exp: .7, fogD: .0042, win: .6, zenith: '#7f868f', horizon: '#a3a7ad', glow: .05, bloomT: 1.6 },
+  dusk: { proc: true, light: 3.4, lightCol: '#ff9a58', hemi: .5, hemiSky: '#5262c8', hemiGround: '#2a1622', envI: .62, exp: .72, fogD: .0019, fogCol: [.28, .11, .22], win: 2.4, bloomT: 1.0, sunAz: 62, sunEl: 14 },
+  sunset: { bg: true, minEl: 12, light: 3.8, lightCol: '#ffb070', hemi: .25, envI: .55, exp: .56, fogD: .0017, win: 1.2, bgI: .6, bloomT: .9 },
+  afternoon: { bg: false, minEl: 32, light: 3.6, hemi: .22, envI: .75, exp: .6, fogD: .0009, win: 0, zenith: '#2f66c4', horizon: '#bcd0e4', glow: .55, bloomT: 2.6, cover: .42, cLit: '#fff6ea', cShade: '#8a94ae' },
+  midday: { bg: false, minEl: 58, light: 3.4, hemi: .18, envI: .5, exp: .5, fogD: .0008, win: 0, zenith: '#2a5fb8', horizon: '#b4cbe2', glow: .4, bloomT: 2.4, cover: .32, cLit: '#ffffff', cShade: '#98a2b8' },
+  overcast: { bg: false, minEl: 45, light: .7, hemi: .45, envI: 1.1, exp: .68, fogD: .0019, win: .35, zenith: '#4f5966', horizon: '#9aa3ad', glow: .05, bloomT: 1.6, cover: .88, cLit: '#c3c9d2', cLitI: 1, cShade: '#3c4450' },
 };
 let SKYMETA = null;
 const skyTint = new THREE.Color('#b0889a');
 // Daytime sky dome: zenith-to-horizon gradient with a sun glow; its horizon color is the fog color, so the city melts into it
 const domeMat = new THREE.ShaderMaterial({
-  uniforms: { zenith: { value: new THREE.Color() }, horizon: { value: new THREE.Color() }, sunDir: { value: sunDir }, glow: { value: .5 } },
+  uniforms: { zenith: { value: new THREE.Color() }, horizon: { value: new THREE.Color() }, sunDir: { value: sunDir }, glow: { value: .5 }, cover: { value: .45 }, cLit: { value: new THREE.Color(1.6, 1.55, 1.45) }, cShade: { value: new THREE.Color(.55, .6, .72) }, uTime: { value: 0 } },
   vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: `uniform vec3 zenith; uniform vec3 horizon; uniform vec3 sunDir; uniform float glow; varying vec3 vDir;
+  fragmentShader: `uniform vec3 zenith; uniform vec3 horizon; uniform vec3 sunDir; uniform float glow, cover, uTime; uniform vec3 cLit, cShade; varying vec3 vDir;
+    float ch(vec2 p){ p = fract(p * vec2(127.1, 311.7)); p += dot(p, p + 19.19); return fract(p.x * p.y); }
+    float cn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(ch(i), ch(i + vec2(1, 0)), f.x), mix(ch(i + vec2(0, 1)), ch(i + vec2(1, 1)), f.x), f.y); }
+    float fbm(vec2 p){ float a = 0., w = .5; for (int i = 0; i < 5; i++) { a += w * cn(p); p = p * 2.03 + 17.; w *= .5; } return a; }
     void main(){ vec3 d = normalize(vDir); float h = max(d.y, 0.0); vec3 c = mix(horizon, zenith, pow(h, 0.55));
-      float s = max(dot(d, normalize(sunDir)), 0.0); c += glow * (pow(s, 12.0) * 0.35 + pow(s, 600.0) * 3.0) * vec3(1.0, 0.95, 0.85);
+      vec3 sd = normalize(sunDir); float s = max(dot(d, sd), 0.0); c += glow * (pow(s, 12.0) * 0.35 + pow(s, 600.0) * 3.0) * vec3(1.0, 0.95, 0.85);
+      // cumulus on a flat deck: soft fbm masses, darker undersides, bright rims toward the sun, thinning to the horizon
+      if (cover > 0.01 && d.y > 0.01) {
+        vec2 p = d.xz / (d.y + .08) * 1.6 + vec2(uTime * .004, uTime * .002);
+        float n = fbm(p), th = 1. - cover;
+        float dens = smoothstep(th, th + .22, n);
+        float above = fbm(p + sd.xz * .18);
+        float shade = clamp((above - n) * 3. + .55, 0., 1.);
+        vec3 cc = mix(cShade, cLit, shade);
+        cc += cLit * pow(s, 6.) * (1. - dens) * 1.2;
+        float fade = smoothstep(.01, .14, d.y);
+        c = mix(c, cc, dens * fade * .95);
+      }
       gl_FragColor = vec4(c, 1.0); }`,
   side: THREE.BackSide, depthWrite: false, fog: false,
 });
@@ -7358,7 +7385,7 @@ async function applyMood(key) {
     scene.background = null; dome.visible = false; sky.visible = false;
     scene.fog.color.setRGB(...md.fogCol); scene.fog.density = md.fogD;
     bloom.threshold = md.bloomT; FILM.exposure = md.exp; facadeMat.emissiveIntensity = md.win;
-    wetPass.uniforms.wet.value = 1; wetPass.uniforms.skyLo.value.setRGB(.95, .34, .4); wetPass.uniforms.skyHi.value.setRGB(.17, .06, .3);
+    wetPass.uniforms.wet.value = 1; wetPass.uniforms.skyLo.value.setRGB(.5, .18, .26); wetPass.uniforms.skyHi.value.setRGB(.1, .04, .2);
     skyTint.copy(scene.fog.color); if (skyline) skyline.children[0].material.uniforms.hazeCol.value.copy(scene.fog.color);
     return;
   }
@@ -7379,6 +7406,7 @@ async function applyMood(key) {
   } else {
     scene.background = null; sky.visible = false; dome.visible = true;
     domeMat.uniforms.zenith.value.set(md.zenith); domeMat.uniforms.horizon.value.set(md.horizon); domeMat.uniforms.glow.value = md.glow;
+    domeMat.uniforms.cover.value = md.cover ?? .4; domeMat.uniforms.cLit.value.set(md.cLit || '#ffffff').multiplyScalar(md.cLitI ?? 1.5); domeMat.uniforms.cShade.value.set(md.cShade || '#8e98b0');
     scene.fog.color.set(md.horizon);
   }
   if (md.bg) dome.visible = false;
@@ -7674,7 +7702,7 @@ buildLoadout();
   const boot = () => { menu.classList.add('boot'); clearTimeout(boot.t); boot.t = setTimeout(() => menu.classList.remove('boot'), 1400); };
   new MutationObserver(() => { if (!menu.hidden) boot(); }).observe(menu, { attributes: true, attributeFilter: ['hidden'] }); boot();
 }
-window.__tc = { FXQ, buildPost: () => buildPost(), get godrays() { return godrays; }, get hbao() { return hbao; }, film, bloomFx, wetEffect, composer, THREE, nadeMesh, LOAD, setLoad: (s, k) => setLoad(s, k), NADES, FIREZ, ARC, throwNade: () => throwNade(), applyLoadout: () => applyLoadout(), PUFF, CASE, DECAL, DEBRIS, puff: (x, y, z, o) => puff(x, y, z, o), decal: (x, z, s, k) => decal(x, z, s, k), debris: (...a) => debris(...a), get camera() { return camera; }, WPN, GUNS, ROCKETS, nextWeapon: () => nextWeapon(), pickupWeapon: k => pickupWeapon(k), get rig() { return rig; }, SCOPE, CINE, netHit: (a, d) => netHit(a, d), CITY, cityStart: r => cityStart(r), SFX, AMB, mpQuick: () => mpQuick(), mpHit: (i, d) => mpHit(i, d), REC, achUnlock: k => achUnlock(k), MP, mpHost: () => mpHost(), mpJoin: (c, k) => mpJoin(c, k), GP, get mode() { return mode; }, V3, LASER, TBEAM, SWARM, inp, fireLaser: (a, b, c, o) => fireLaser(a, b, c, o), dropLoot: (p, k) => dropLoot(p, k), collectLoot: k => collectLoot(k), boomFX: (x, y, z, s, k) => boomFX(x, y, z, s, k), freeSpot: (x, z, r) => freeSpot(x, z, r), rayClear: (x, z, ex, ez) => { const o = new V3(x, 2, z), d = new V3(ex - x, 0, ez - z), L = d.length(); d.divideScalar(L); return rayWorld(o, d, L, false).t >= L - 6; }, DEST, CARS, smashCar: (c, d, s) => smashCar(c, d, s), NPC, FIGHT, PICK, SUPPLY, aliens, drones, get van() { return van; }, MUSIC, initAudio: () => initAudio(), MURALS, endRun: w => endRun(w), wetPass, MENU_CAM, get time() { return time; }, freeze: v => { FROZEN = v; clock.getDelta(); }, sim: (sec, st = 1 / 30) => { for (let t = 0; t < sec; t += st) tick(st); }, render: () => composer.render(), tick, play: (m, r) => play(m, r), dtMax: v => { DT_MAX = v; }, lockPR: v => { prLock = 1; pr = v; renderer.setPixelRatio(pr); composer.setSize(innerWidth, innerHeight, false); }, P, setCrew, applyMood, get state() { return state; }, get score() { return score; }, killAlien: a => killAlien(a, false), killDrone: d => killDrone(d, drones.indexOf(d)) };
+window.__tc = { FXQ, buildPost: () => buildPost(), get godrays() { return godrays; }, applyMood: k => applyMood(k), MOODS, sun, get hbao() { return hbao; }, film, bloomFx, wetEffect, composer, THREE, nadeMesh, LOAD, setLoad: (s, k) => setLoad(s, k), NADES, FIREZ, ARC, throwNade: () => throwNade(), applyLoadout: () => applyLoadout(), PUFF, CASE, DECAL, DEBRIS, puff: (x, y, z, o) => puff(x, y, z, o), decal: (x, z, s, k) => decal(x, z, s, k), debris: (...a) => debris(...a), get camera() { return camera; }, WPN, GUNS, ROCKETS, nextWeapon: () => nextWeapon(), pickupWeapon: k => pickupWeapon(k), get rig() { return rig; }, SCOPE, CINE, netHit: (a, d) => netHit(a, d), CITY, cityStart: r => cityStart(r), SFX, AMB, mpQuick: () => mpQuick(), mpHit: (i, d) => mpHit(i, d), REC, achUnlock: k => achUnlock(k), MP, mpHost: () => mpHost(), mpJoin: (c, k) => mpJoin(c, k), GP, get mode() { return mode; }, V3, LASER, TBEAM, SWARM, inp, fireLaser: (a, b, c, o) => fireLaser(a, b, c, o), dropLoot: (p, k) => dropLoot(p, k), collectLoot: k => collectLoot(k), boomFX: (x, y, z, s, k) => boomFX(x, y, z, s, k), freeSpot: (x, z, r) => freeSpot(x, z, r), rayClear: (x, z, ex, ez) => { const o = new V3(x, 2, z), d = new V3(ex - x, 0, ez - z), L = d.length(); d.divideScalar(L); return rayWorld(o, d, L, false).t >= L - 6; }, DEST, CARS, smashCar: (c, d, s) => smashCar(c, d, s), NPC, FIGHT, PICK, SUPPLY, aliens, drones, get van() { return van; }, MUSIC, initAudio: () => initAudio(), MURALS, endRun: w => endRun(w), wetPass, MENU_CAM, get time() { return time; }, freeze: v => { FROZEN = v; clock.getDelta(); }, sim: (sec, st = 1 / 30) => { for (let t = 0; t < sec; t += st) tick(st); }, render: () => composer.render(), tick, play: (m, r) => play(m, r), dtMax: v => { DT_MAX = v; }, lockPR: v => { prLock = 1; pr = v; renderer.setPixelRatio(pr); composer.setSize(innerWidth, innerHeight, false); }, P, setCrew, applyMood, get state() { return state; }, get score() { return score; }, killAlien: a => killAlien(a, false), killDrone: d => killDrone(d, drones.indexOf(d)) };
 $('play').disabled = false; $('playLbl').textContent = 'Hold the block'; $('miConvoy').disabled = false;
 menuSelect($('play'));
 </script>
