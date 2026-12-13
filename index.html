@@ -763,8 +763,9 @@ const col = c => new THREE.Color(c);
 
 /* ================= renderer & post ================= */
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
-const PR_MAX = Math.min(devicePixelRatio, TOUCH ? 1.6 : 2);
-let pr = Math.min(devicePixelRatio, TOUCH ? 1.25 : 1.5), prLock = 0, DT_MAX = .05;
+// render resolution: phones never drop below one pixel per CSS pixel (below that the 3D smears on high-DPI screens)
+const PR_MAX = Math.min(devicePixelRatio, 2), PR_MIN = Math.min(devicePixelRatio, TOUCH ? 1.25 : .85), PRD = { from: 0, ms: 0 };
+let pr = Math.min(devicePixelRatio, 1.5), prLock = 0, DT_MAX = .05;
 renderer.setPixelRatio(pr);
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -874,7 +875,46 @@ class WetEffect extends FX.Effect {
 }
 const wetEffect = new WetEffect();
 const wetPass = { uniforms: Object.fromEntries(wetEffect.uniforms) };
-composer.addPass(new FX.EffectPass(camera, wetEffect));
+// Depth-only ambient occlusion for phones: reads the depth buffer the scene pass already made (no second geometry pass like SSAO's
+// normal pass), samples a small world-sized disc around each pixel and darkens creases: wall meets street, under awnings, between bodies.
+class DepthAOEffect extends FX.Effect {
+  constructor() {
+    super('DepthAO', `
+    uniform float radius, strength, projY;
+    float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(.06711056, .00583715)))); }
+    void mainImage(const in vec4 inputColor, const in vec2 uv, const in float depth, out vec4 outputColor){
+      outputColor = inputColor;
+      if (depth >= .9999) return;
+      float z = -getViewZ(depth);
+      if (z > 90.) return;
+      // a disc of 'radius' metres, in uv
+      float rpx = radius * projY / z * .5;
+      if (rpx < 1.5 * texelSize.y) return;
+      // symmetric pairs: on any plane the two sides average back to this pixel's depth, so only real creases
+      // (wall meets street, a body against the ground, the inside of an awning) count as occluded
+      float a0 = ign(gl_FragCoord.xy) * 3.1416, occ = 0.;
+      vec2 asp = vec2(texelSize.x / texelSize.y, 1.);
+      for (int i = 0; i < 4; i++) {
+        float a = a0 + float(i) * .7854, r = (float(i) + 1.) / 4.;
+        vec2 o = vec2(cos(a), sin(a)) * rpx * r * asp;
+        float z1 = -getViewZ(readDepth(uv + o)), z2 = -getViewZ(readDepth(uv - o));
+        float crease = z - .5 * (z1 + z2);
+        float near = (1. - smoothstep(radius * 1.5, radius * 3.5, z - min(z1, z2)));
+        occ += smoothstep(.03, .25, crease) * near;
+      }
+      occ *= 2.;
+      float ao = 1. - strength * occ / 8. * (1. - smoothstep(50., 90., z));
+      outputColor = vec4(inputColor.rgb * ao, inputColor.a);
+    }`, {
+      attributes: FX.EffectAttribute.DEPTH,
+      uniforms: new Map([['radius', new THREE.Uniform(.75)], ['strength', new THREE.Uniform(.75)], ['projY', new THREE.Uniform(1)]]),
+    });
+  }
+  update() { this.uniforms.get('projY').value = camera.projectionMatrix.elements[5]; }
+}
+const depthAO = new DepthAOEffect();
+// the AO rides in the wet pass on phones: that pass writes to the buffer without the depth attachment, so it may sample depth
+composer.addPass(TOUCH ? new FX.EffectPass(camera, depthAO, wetEffect) : new FX.EffectPass(camera, wetEffect));
 
 // Volumetric sun shafts through the buildings, palms and the mothership: ray-marched against the sun's shadow map
 let godrays = null;
@@ -890,7 +930,7 @@ const bloom = { set threshold(v) { bloomFx.luminanceMaterial.threshold = v; }, g
 class FilmEffect extends FX.Effect {
   constructor() {
     super('FilmEffect', `
-    uniform float exposure, uTime, ca, grain, vig, sat, warm, lift; uniform vec3 tint;
+    uniform float exposure, uTime, ca, grain, vig, sat, warm, lift, sharp; uniform vec3 tint;
     // ACES fitted (Stephen Hill): the punchy toe and shoulder the street look was built on
     vec3 aces(vec3 c){ const mat3 I = mat3(.59719, .07600, .02840, .35458, .90834, .13383, .04823, .01566, .83777); const mat3 O = mat3(1.60475, -.10208, -.00327, -.53108, 1.10813, -.07276, -.07367, -.00605, 1.07602);
       c = I * c; vec3 a = c * (c + .0245786) - .000090537, b = c * (.983729 * c + .4329510) + .238081; return clamp(O * (a / b), 0., 1.); }
@@ -903,6 +943,17 @@ class FilmEffect extends FX.Effect {
       // lens fringing toward the corners
       vec2 o = d * ca * r2;
       vec3 col = vec3(texture2D(inputBuffer, uv + o).r, inputColor.g, texture2D(inputBuffer, uv - o).b);
+      // contrast-adaptive sharpening: steepen edges against the 4 neighbours, clamped to their range so nothing halos.
+      // Done on a compressed copy so hot HDR pixels don't dominate.
+      {
+        vec3 n = texture2D(inputBuffer, uv + vec2(0., texelSize.y)).rgb, s = texture2D(inputBuffer, uv - vec2(0., texelSize.y)).rgb;
+        vec3 e = texture2D(inputBuffer, uv + vec2(texelSize.x, 0.)).rgb, w = texture2D(inputBuffer, uv - vec2(texelSize.x, 0.)).rgb;
+        vec3 cc = col / (1. + col), nn = n / (1. + n), ss = s / (1. + s), ee = e / (1. + e), ww = w / (1. + w);
+        vec3 mn = min(cc, min(min(nn, ss), min(ee, ww))), mx = max(cc, max(max(nn, ss), max(ee, ww)));
+        vec3 amp = sqrt(clamp(min(mn, 1. - mx) / max(mx, 1e-4), 0., 1.));
+        vec3 sh = clamp(cc + (cc * 4. - nn - ss - ee - ww) * .25 * sharp * amp, mn, mx);
+        col = sh / max(1. - sh, 1e-3);
+      }
       col *= exposure;
       // halation: the brightest light bleeds red into the emulsion around it
       float hl = max(max(col.r, col.g), col.b);
@@ -929,7 +980,7 @@ class FilmEffect extends FX.Effect {
       col += vec3((a - 1.) * 1.35) * grain * resp;
       outputColor = vec4(toL(clamp(col, 0., 1.)), 1.);
     }`, {
-      uniforms: new Map([['exposure', new THREE.Uniform(1)], ['uTime', new THREE.Uniform(0)], ['ca', new THREE.Uniform(TOUCH ? .006 : .011)], ['grain', new THREE.Uniform(TOUCH ? .022 : .04)], ['vig', new THREE.Uniform(TOUCH ? .28 : .38)],
+      uniforms: new Map([['exposure', new THREE.Uniform(1)], ['uTime', new THREE.Uniform(0)], ['ca', new THREE.Uniform(TOUCH ? .0025 : .006)], ['grain', new THREE.Uniform(TOUCH ? .012 : .028)], ['sharp', new THREE.Uniform(TOUCH ? 1.6 : 1.1)], ['vig', new THREE.Uniform(TOUCH ? .28 : .38)],
         ['sat', new THREE.Uniform(1.16)], ['warm', new THREE.Uniform(1)], ['lift', new THREE.Uniform(.004)], ['tint', new THREE.Uniform(new THREE.Vector3(1, 1, 1))]]),
     });
   }
@@ -2807,7 +2858,10 @@ function updateDecals(dt) {
   for (const d of DECAL.list) { if (d.life <= 0) continue; d.life -= dt; if (d.life <= 0) { d.m.visible = false; continue; } d.m.material.opacity = d.a * Math.min(1, d.life / (d.max * .3)); }
 }
 // An explosion shoves loose things outward: rubble, shell casings and you
+const LASTBLAST = { x: 0, y: 0, z: 0, R: 0, pw: 0, t: -9 };
 function blastPush(x, y, z, R, pw) {
+  LASTBLAST.x = x; LASTBLAST.y = y; LASTBLAST.z = z; LASTBLAST.R = R; LASTBLAST.pw = pw; LASTBLAST.t = time;
+  for (const c of corpses) { const p = c.a.g.position, dx = p.x - x, dz = p.z - z, L = Math.hypot(dx, dz); if (L > R || !c.v) continue; const k = pw * .6 * (1 - L / R) / Math.max(L, .6); c.v.x += dx * k; c.v.z += dz * k; c.v.y += pw * .3 * (1 - L / R); c.w += rr(-6, 6); }
   for (const d of DEBRIS.list) {
     if (d.life <= 0) continue;
     const dx = d.p.x - x, dy = d.p.y - y + .6, dz = d.p.z - z, L = Math.hypot(dx, dy, dz); if (L > R) continue;
@@ -3415,7 +3469,19 @@ function killRigged(a) {
   burst(a.aim, 26, a.kind === 'merc' ? '#c69bff' : '#d35cff', 6, .7, 2.5); sfxSquish(a.aim.distanceTo(P.pos)); gooFX(a, 1.9);
   for (const m of a.rig.mats) m.emissive.setRGB(0, 0, 0);
   rigPlay(a, 'Death01', .12, true);
-  corpses.push({ a, t: 0 });
+  // the killing hit carries the body: away from the shooter, harder for a shotgun or a sniper; a blast throws it up and over
+  const p = a.g.position, c = { a, t: 0, v: new V3(), w: 0, yaw0: a.g.rotation.y };
+  const bl = time - LASTBLAST.t < .3 && Math.hypot(p.x - LASTBLAST.x, p.z - LASTBLAST.z) < LASTBLAST.R * 1.2;
+  if (bl) {
+    let dx = p.x - LASTBLAST.x, dz = p.z - LASTBLAST.z; const L = Math.hypot(dx, dz) || 1, k = 1 - Math.min(1, L / LASTBLAST.R); dx /= L; dz /= L;
+    c.v.set(dx * (3 + LASTBLAST.pw * .7 * k), 4 + LASTBLAST.pw * .45 * k, dz * (3 + LASTBLAST.pw * .7 * k)); c.w = rr(5, 10) * (Math.random() < .5 ? -1 : 1);
+  } else {
+    const src = driving ? van.g.position : P.pos; let dx = p.x - src.x, dz = p.z - src.z; const L = Math.hypot(dx, dz) || 1; dx /= L; dz /= L;
+    const f = { shotgun: 6.5, sniper: 7.5, rocket: 9, ak: 3, blaster: 3.2 }[P.weapon] || 2.4;
+    c.v.set(dx * f, 1 + f * .22, dz * f);
+  }
+  c.yaw1 = Math.atan2(c.v.x, c.v.z);     // face the shooter, so the fall goes away from them
+  corpses.push(c);
   score += (a.kind === 'merc' ? 260 : 120) * Math.max(1, wave); kills++;
   if (mode === 'convoy' && a.kind === 'merc' && Math.random() < .3) dropLoot(a.g.position, 'beam'); else
   maybeLoot(a.g.position, a.kind === 'merc' ? [['blaster', .16], ['ak', .1], ['shotgun', .08], ['sniper', .05], ['rocket', .04], ['ammo', .28], ['health', .12]] : [['health', .2], ['ammo', .22], ['ak', .03], ['shotgun', .03]]);
@@ -3424,7 +3490,19 @@ function killRigged(a) {
 function updateCorpses(dt) {
   for (let i = corpses.length - 1; i >= 0; i--) {
     const c = corpses[i]; c.t += dt; c.a.rig.mixer.update(dt);
-    if (c.t > 2.6) c.a.g.position.y -= dt * .9;
+    const g = c.a.g, p = g.position;
+    if (c.v && c.t < 2.6) {
+      g.rotation.y = dampAngle(g.rotation.y, c.yaw1, 14, dt);
+      c.v.y -= 22 * dt; p.addScaledVector(c.v, dt);
+      if (p.y <= 0) {
+        p.y = 0;
+        if (c.v.y < -2.5) { c.v.y *= -.22; c.w *= .5; } else c.v.y = 0;
+        const fr = Math.exp(-7 * dt); c.v.x *= fr; c.v.z *= fr;
+        g.rotation.x = damp(g.rotation.x, 0, 12, dt);
+      } else g.rotation.x += c.w * dt;
+      alienPush(p, .35);
+    }
+    if (c.t > 2.6) p.y -= dt * .9;
     if (c.t > 4) { scene.remove(c.a.g); corpses.splice(i, 1); }
   }
 }
@@ -5917,11 +5995,12 @@ function makeHeldGun(k) {
 }
 function rigEnsureGuns(r) {
   if (!r || !r.gunMesh || !r.bones) return;
+  rigSetupHold(r);
   r.held = r.held || {};
   for (const k of Object.keys(WPN)) {
     if (r.held[k] || !GUNS[k]) continue;
     const h = makeHeldGun(k); h.g.quaternion.copy(r.gunMesh.quaternion); h.g.position.copy(r.gunMesh.position); h.g.visible = false;
-    r.bones.hand_r.add(h.g); r.held[k] = h;
+    (r.holder || r.bones.hand_r).add(h.g); r.held[k] = h;
   }
 }
 // which gun a hero shows: their own (from P.weapon) or another player's (from the code they send)
@@ -5931,6 +6010,7 @@ function showRigWeapon(r, wk) {
   if (r.blaster) r.blaster.visible = wk === 'blaster';
   for (const [k, h] of Object.entries(r.held || {})) h.g.visible = k === wk;
   if (r.gunMesh) r.gunMesh.visible = wk === 'rifle' || (WPN[wk] && !(r.held && r.held[wk]));
+  r.foreD = WPN[wk] ? clamp(.52 * Math.hypot(WPN[wk].muzzle[0] - WPN[wk].grip[0], WPN[wk].muzzle[1] - WPN[wk].grip[1]), .2, .38) : wk === 'blaster' ? .22 : .3;
 }
 function setHeroWeapon() {
   if (!rig) return;
@@ -6955,7 +7035,11 @@ function frame() {
   perfAcc += dt; perfN++;
   if (perfAcc > 2 && !prLock) {
     const ms = perfAcc / perfN * 1000; perfAcc = 0; perfN = 0;
-    const next = ms > 21 ? Math.max(.7, pr - .15) : ms < 13 ? Math.min(PR_MAX, pr + .1) : pr;
+    // a drop in resolution that didn't buy any speed means the frame is bound by game logic, not pixels: undo it and stop trying
+    if (PRD.from && pr < PRD.from && ms > PRD.ms * .92) { pr = PRD.from; prLock = 1; renderer.setPixelRatio(pr); composer.setSize(innerWidth, innerHeight, false); return; }
+    PRD.from = 0;
+    const next = ms > 21 ? Math.max(PR_MIN, pr - .15) : ms < 13 ? Math.min(PR_MAX, pr + .1) : pr;
+    if (next < pr) { PRD.from = pr; PRD.ms = ms; }
     if (Math.abs(next - pr) > .01) { pr = next; renderer.setPixelRatio(pr); composer.setSize(innerWidth, innerHeight, false); }
   }
 }
@@ -6967,7 +7051,7 @@ function tick(dt) {
     if (SIMP) { if (mode === 'convoy') updateSupply(dt); else if (CITY.on) citySpawn(dt); else if (!MP.client) updateWaves(dt); updateHud(dt); }
     if (engGain) engGain.gain.value = state === 'play' && driving ? .05 : 0;
     if (state === 'menu' && !rig.mixer) { rig.legs[0].rotation.x = rig.legs[1].rotation.x = 0; rig.upper.rotation.x = -.18; }
-    if (rig.mixer && state !== 'play' && state !== 'paused') { rig.g.position.copy(P.pos); rig.g.rotation.y = P.bodyYaw; rig.mixer.update(dt); }
+    if (rig.mixer && state !== 'play' && state !== 'paused') { rig.g.position.copy(P.pos); rig.g.rotation.y = P.bodyYaw; rig.mixer.update(dt); if (!rig.party) rigHold(rig, P, dt, rig.dead ? 0 : 1); }
     if (WORLD) { updateNPCs(dt); updateSay(dt); }
     if (SIMP) { updateFighters(dt); updatePickups(dt); }
     if (WORLD) { updateDestruction(dt); updateExpl(dt); }
@@ -6985,6 +7069,7 @@ function tick(dt) {
   if (ship && !BOSS.active && !BOSS.dying) { const so = state === 'menu' ? SHIP_MENU : SHIP_PLAY; ship.rotation.y += dt * .03; ship.position.y = damp(ship.position.y, so[1] + Math.sin(time * .4) * 1.5, .25, dt); ship.position.x = damp(ship.position.x, P.pos.x + so[0], .08, dt); ship.position.z = damp(ship.position.z, P.pos.z + so[2], .08, dt); beamMat.uniforms.uTime.value = time; }
   updateCinema(dt);
   updateCamera(dt);
+  CONTACT.update();
   // soft warm fill near the player between muzzle flashes, so the hero and the truck don't go black against the sunset
   if (state !== 'menu' && muzzleLight.intensity < 2.6) { muzzleLight.position.lerpVectors(camera.position, driving ? van.pos : P.pos, .55); muzzleLight.position.y += 2; muzzleLight.intensity = driving ? 5 : 2.6; }
   cullTiles(dt);
@@ -7274,7 +7359,7 @@ function makeHero(k) {
 }
 function animateHero(dt, hs, combat, r = rig, S = P) {
   const A = r.A;
-  if (r.dead) { r.mixer.update(dt); return; }
+  if (r.dead) { r.mixer.update(dt); rigHold(r, S, dt, 0); return; }
   const fx = -Math.sin(S.bodyYaw), fz = -Math.cos(S.bodyYaw), rx = Math.cos(S.bodyYaw), rz = -Math.sin(S.bodyYaw);
   const vf = S.vel.x * fx + S.vel.z * fz, vr = S.vel.x * rx + S.vel.z * rz;
   let ang = hs > .6 ? Math.atan2(vr, vf) : 0, back = false;
@@ -7289,7 +7374,9 @@ function animateHero(dt, hs, combat, r = rig, S = P) {
   A.sprL.timeScale = A.sprU.timeScale = Math.max(.7, hs / 8.25);
   A.idleL.setEffectiveWeight(wIdle); A.jogL.setEffectiveWeight(wJog); A.sprL.setEffectiveWeight(wSpr); A.airL.setEffectiveWeight(wAir);
   const base = (1 - r.combat) * (1 - r.relW), aim = r.combat * (1 - r.relW);
-  A.idleU.setEffectiveWeight(wIdle * base); A.jogU.setEffectiveWeight(wJog * base); A.sprU.setEffectiveWeight(wSpr * base); A.airU.setEffectiveWeight(wAir * base);
+  // the library's sprint folds the chest nearly flat; with a rifle in both hands, carry most of the jog's upright torso into it
+  A.idleU.setEffectiveWeight(wIdle * base); A.jogU.setEffectiveWeight((wJog + wSpr * .55) * base); A.sprU.setEffectiveWeight(wSpr * .45 * base); A.airU.setEffectiveWeight(wAir * base);
+  r.sprW = spr * gnd;
     // the library's aim-up / aim-down poses are a full 90 degrees, so blend by pitch over a quarter turn
   const up = clamp(S.pitch / 1.5708, 0, 1), dn = clamp(-S.pitch / 1.5708, 0, 1);
   A.aimN.setEffectiveWeight(aim * (1 - up - dn)); A.aimU.setEffectiveWeight(aim * up); A.aimD.setEffectiveWeight(aim * dn);
@@ -7320,6 +7407,169 @@ function animateHero(dt, hs, combat, r = rig, S = P) {
   r.kick = damp(r.kick, 0, 16, dt);
   const extra = r.kick * .07;
   if (Math.abs(extra) > .001) { _ax.set(Math.cos(S.bodyYaw), 0, -Math.sin(S.bodyYaw)); turnBone(r.bones.spine_03, _ax, extra); }
+  // weight: the chest pitches into acceleration and braking, and leans into turns
+  if (dt > 0) {
+    r.pv = r.pv || S.vel.clone();
+    const ax = (S.vel.x - r.pv.x) / dt, az = (S.vel.z - r.pv.z) / dt; r.pv.copy(S.vel);
+    const fa = ax * fx + az * fz, la = ax * rx + az * rz, on = S.ground ? 1 - (r.rollW || 0) : 0;
+    r.leanF = damp(r.leanF || 0, clamp(fa * .011, -.15, .15) * on, 5, dt); r.leanS = damp(r.leanS || 0, clamp(la * .009, -.13, .13) * on, 5, dt);
+    if (Math.abs(r.leanF) > .002) { _ax.set(rx, 0, rz); turnBone(r.bones.spine_01, _ax, -r.leanF); }
+    if (Math.abs(r.leanS) > .002) { _ax.set(fx, 0, fz); turnBone(r.bones.spine_01, _ax, r.leanS); }
+  }
+  rigHold(r, S, dt, (1 - (r.rollW || 0)) * (1 - (r.thrW || 0)));
+}
+
+/* ---- two-handed weapon handling. The library only has pistol poses, so a rifle used to dangle from one hand.
+   Now the gun rides a mount on the chest that follows the aim (shouldered when fighting, low-ready when walking,
+   carried across the chest when sprinting) and both arms reach for it with two-bone IK: right hand on the grip,
+   left hand under the foregrip. During rolls, throws and death the gun hands back to the right hand. ---- */
+const GH = {
+  q: new THREE.Quaternion(), q2: new THREE.Quaternion(), q3: new THREE.Quaternion(), qi: new THREE.Quaternion(),
+  m: new THREE.Matrix4(), m2: new THREE.Matrix4(), m3: new THREE.Matrix4(),
+  A: new V3(), B: new V3(), C: new V3(), E: new V3(), T: new V3(), d: new V3(), p: new V3(), s: new V3(), v: new V3(), v2: new V3(),
+  f: new V3(), rt: new V3(), up: new V3(0, 1, 0), dir: new V3(), gup: new V3(), grip: new V3(), fore: new V3(), sh: new V3(),
+  fingerQ: null,
+};
+const FINGERS = ['index', 'middle', 'ring', 'pinky', 'thumb'];
+function rigSetupHold(r) {
+  if (r.holder || !r.bones || !r.bones.hand_r || !r.bones.hand_l || !r.bones.upperarm_l) return;
+  // the holder stands in for the right hand's frame: guns keep the grip offsets they were authored with
+  const h = new THREE.Group(); h.matrixAutoUpdate = false; r.g.add(h); r.holder = h;
+  for (const c of r.bones.hand_r.children.slice()) if (!c.isBone) h.add(c);
+  r.gunLocal = new THREE.Matrix4().compose(r.gunMesh.position, r.gunMesh.quaternion, r.gunMesh.scale);
+  r.gunLocalInv = r.gunLocal.clone().invert();
+  // the left hand's own axes, read from the bind pose: which way the fingers run and which way index→pinky runs
+  let sk = null; r.model.traverse(o => { if (o.isSkinnedMesh && !sk) sk = o.skeleton; });
+  if (sk) {
+    const at = n => { const i = sk.bones.findIndex(b => b.name === n); return i < 0 ? null : new THREE.Matrix4().copy(sk.boneInverses[i]).invert(); };
+    const H = at('hand_l'), M = at('middle_01_l'), I = at('index_01_l'), K = at('pinky_01_l');
+    if (H && M && I && K) {
+      const hp = new V3().setFromMatrixPosition(H), hq = new THREE.Quaternion().setFromRotationMatrix(GH.m.extractRotation(H)).invert();
+      r.lhF = new V3().setFromMatrixPosition(M).sub(hp).applyQuaternion(hq).normalize();
+      r.lhL = new V3().setFromMatrixPosition(I).sub(new V3().setFromMatrixPosition(K)).applyQuaternion(hq);
+      r.lhL.addScaledVector(r.lhF, -r.lhL.dot(r.lhF)).normalize();
+    }
+    // the collarbones' rest pose, so a held gun can settle the shoulders instead of the run cycle hunching them
+    r.claRest = {};
+    for (const n of ['clavicle_l', 'clavicle_r']) {
+      const i = sk.bones.findIndex(b => b.name === n), pi = sk.bones.findIndex(b => b.name === 'spine_03'); if (i < 0 || pi < 0) continue;
+      const B = new THREE.Matrix4().copy(sk.boneInverses[i]).invert(), Pm = new THREE.Matrix4().copy(sk.boneInverses[pi]).invert();
+      const L = Pm.invert().multiply(B); r.claRest[n] = new THREE.Quaternion().setFromRotationMatrix(L.extractRotation(L));
+    }
+  }
+  // the grip the pistol pose closes the right hand into, copied onto both hands while holding
+  if (!GH.fingerQ && CLIPS && CLIPS.Pistol_Aim_Neutral) {
+    GH.fingerQ = {};
+    for (const t of CLIPS.Pistol_Aim_Neutral.full.tracks) {
+      const [bn, prop] = t.name.split('.'); if (prop !== 'quaternion' || !/_r$/.test(bn) || !FINGERS.some(f => bn.startsWith(f))) continue;
+      GH.fingerQ[bn.slice(0, -2)] = new THREE.Quaternion().fromArray(t.values, 0);
+    }
+  }
+  r.holdW = 1;
+}
+// rotate a bone (in world terms) so that its 'from' direction points along 'to', by weight w
+function ikTurn(bone, from, to, w) {
+  GH.q.setFromUnitVectors(GH.v.copy(from).normalize(), GH.v2.copy(to).normalize());
+  if (w < 1) GH.q.slerp(GH.qi.identity(), 1 - w);
+  bone.getWorldQuaternion(GH.q2); bone.parent.getWorldQuaternion(GH.q3);
+  bone.quaternion.copy(GH.q3.invert().multiply(GH.q).multiply(GH.q2));
+  bone.updateMatrixWorld(true);
+}
+function ikSetWorldQ(bone, q, w) {
+  bone.parent.getWorldQuaternion(GH.q3); GH.q2.copy(GH.q3).invert().multiply(q);
+  bone.quaternion.slerp(GH.q2, w); bone.updateMatrixWorld(true);
+}
+// classic analytic two-bone solve: shoulder→elbow→wrist to a target, elbow bent toward a pole
+function ik2(up, lo, hand, target, pole, w) {
+  up.getWorldPosition(GH.A); lo.getWorldPosition(GH.B); hand.getWorldPosition(GH.C);
+  const l1 = GH.A.distanceTo(GH.B), l2 = GH.B.distanceTo(GH.C);
+  GH.d.subVectors(target, GH.A); let dist = GH.d.length(); if (dist < 1e-4) return;
+  GH.d.divideScalar(dist); dist = Math.min(dist, (l1 + l2) * .999);
+  const ca = clamp((l1 * l1 + dist * dist - l2 * l2) / (2 * l1 * dist), -1, 1), along = l1 * ca, hgt = l1 * Math.sqrt(1 - ca * ca);
+  GH.p.subVectors(pole, GH.A); GH.p.addScaledVector(GH.d, -GH.p.dot(GH.d)); if (GH.p.lengthSq() < 1e-8) GH.p.set(0, -1, 0); GH.p.normalize();
+  GH.E.copy(GH.A).addScaledVector(GH.d, along).addScaledVector(GH.p, hgt);
+  ikTurn(up, GH.v.subVectors(GH.B, GH.A).clone(), GH.E.clone().sub(GH.A), w);
+  lo.getWorldPosition(GH.B); hand.getWorldPosition(GH.C);
+  GH.T.copy(GH.A).addScaledVector(GH.d, dist);
+  ikTurn(lo, GH.C.clone().sub(GH.B), GH.T.clone().sub(GH.B), w);
+}
+function rigHold(r, S, dt, w) {
+  if (!r.holder) rigSetupHold(r);
+  if (!r.holder) return;
+  const b = r.bones;
+  r.holdW = damp(r.holdW ?? 1, w, 10, dt);
+  const W = r.holdW;
+  r.model.updateMatrixWorld(true); r.g.updateMatrixWorld(false);
+  // --- where the gun should be (grip point and barrel direction, world space) ---
+  const yaw = S.bodyYaw ?? 0, F = GH.f.set(-Math.sin(yaw), 0, -Math.cos(yaw)), R = GH.rt.set(Math.cos(yaw), 0, -Math.sin(yaw));
+  b.spine_03.getWorldPosition(GH.sh);
+  const cmb = r.combat || 0, spr = (r.sprW || 0) * (1 - cmb), low = Math.max(0, 1 - cmb - spr), pit = clamp(S.pitch || 0, -1.1, 1.1);
+  const ws = r.model.scale.x * (r.g.scale.x || 1);
+  // shouldered: stock in the right shoulder pocket, barrel on the crosshair
+  const cp = Math.cos(pit), sp = Math.sin(pit);
+  const dA = GH.v.set(F.x * cp, sp, F.z * cp);
+  const gA = GH.v2.copy(GH.sh).addScaledVector(R, .14 * ws).addScaledVector(GH.up, -.04 * ws).addScaledVector(dA, .27 * ws);
+  // low-ready: muzzle down and in across the body; sprint: carried diagonally across the chest
+  const yawIn = (a, pitch, out) => { const c = Math.cos(a), s = Math.sin(a); out.set(F.x * c - R.x * s, 0, F.z * c - R.z * s); const cpp = Math.cos(pitch); out.multiplyScalar(cpp).y = Math.sin(pitch); return out; };
+  const dL = yawIn(.62, -.2, new V3()), dS = yawIn(1.1, .5, new V3());
+  const gL = GH.sh.clone().addScaledVector(R, .11 * ws).addScaledVector(GH.up, -.06 * ws).addScaledVector(F, .25 * ws);
+  const gS = GH.sh.clone().addScaledVector(R, .1 * ws).addScaledVector(GH.up, -.18 * ws).addScaledVector(F, .22 * ws);
+  GH.dir.set(0, 0, 0).addScaledVector(dA, cmb).addScaledVector(dL, low).addScaledVector(dS, spr).normalize();
+  GH.grip.set(0, 0, 0).addScaledVector(gA, cmb).addScaledVector(gL, low).addScaledVector(gS, spr);
+  // recoil: the gun slams back into the shoulder and the muzzle climbs
+  const k = r.kick || 0;
+  if (k > .001) { GH.grip.addScaledVector(GH.dir, -k * .55 * ws); GH.dir.y += k * .9; GH.dir.normalize(); }
+  // reload: canted toward the face and dropped a little
+  const rel = r.relW || 0;
+  GH.grip.addScaledVector(GH.up, -.06 * rel * ws);
+  // gun frame: -z along the barrel, +y up (with a cant at low-ready and on the reload)
+  GH.gup.copy(GH.up).addScaledVector(GH.dir, -GH.up.dot(GH.dir)).normalize();
+  const cant = .22 * low + .55 * rel - .35 * spr;
+  if (Math.abs(cant) > .001) GH.gup.applyAxisAngle(GH.dir, cant);
+  const zAx = GH.dir.clone().negate(), xAx = new V3().crossVectors(GH.gup, zAx).normalize(), yAx = new V3().crossVectors(zAx, xAx);
+  GH.m.makeBasis(xAx, yAx, zAx); const gunQ = new THREE.Quaternion().setFromRotationMatrix(GH.m);
+  // the right hand frame that puts the gun's grip exactly there
+  b.hand_r.updateWorldMatrix(true, false); b.hand_r.matrixWorld.decompose(GH.p, GH.q, GH.s);
+  GH.m2.compose(GH.grip, gunQ, GH.s).multiply(r.gunLocalInv);       // mounted hand frame
+  const mountM = GH.m2.clone();
+  // blend toward the hand's own frame when the arms are busy (roll, throw, death)
+  const handM = b.hand_r.matrixWorld.clone();
+  if (W > .001) {
+    if (r.claRest) for (const [n, q] of Object.entries(r.claRest)) { b[n].quaternion.slerp(q, .75 * W); b[n].updateMatrixWorld(true); }
+    // right arm: wrist to the mounted hand frame
+    const tP = new V3(), tQ = new THREE.Quaternion(), tS = new V3(); mountM.decompose(tP, tQ, tS);
+    b.upperarm_r.getWorldPosition(GH.A);
+    const poleR = GH.A.clone().addScaledVector(R, .35 * ws).addScaledVector(GH.up, -.6 * ws).addScaledVector(F, -.15 * ws);
+    ik2(b.upperarm_r, b.lowerarm_r, b.hand_r, tP, poleR, W);
+    ikSetWorldQ(b.hand_r, tQ, W);
+    // left arm: palm up under the foregrip, index finger toward the muzzle
+    // slide the support hand back along the barrel until the left arm can actually reach it
+    b.upperarm_l.getWorldPosition(GH.A); b.lowerarm_l.getWorldPosition(GH.B); b.hand_l.getWorldPosition(GH.C);
+    const reach = (GH.A.distanceTo(GH.B) + GH.B.distanceTo(GH.C)) * .97 + .05 * ws;
+    let fore = r.foreD || .3;
+    for (let i = 0; i < 8; i++) { GH.fore.copy(GH.grip).addScaledVector(GH.dir, fore * ws).addScaledVector(yAx, -.035 * ws); if (GH.fore.distanceTo(GH.A) <= reach || fore <= .12) break; fore -= .03; }
+    let lq = null;
+    if (r.lhF) {
+      const fW = xAx.clone().multiplyScalar(.75).addScaledVector(yAx, .66).normalize(), lW = GH.dir.clone(); lW.addScaledVector(fW, -lW.dot(fW)).normalize();
+      const nL = new V3().crossVectors(r.lhF, r.lhL), nW = new V3().crossVectors(fW, lW);
+      GH.m3.makeBasis(fW, lW, nW).multiply(GH.m.makeBasis(r.lhF, r.lhL, nL).transpose());
+      lq = new THREE.Quaternion().setFromRotationMatrix(GH.m3);
+      GH.fore.addScaledVector(fW, -.07 * ws);                                // the wrist sits back from the palm
+    }
+    // reload: the left hand drops to the magazine and back
+    if (rel > .01) { const mp = GH.grip.clone().addScaledVector(GH.dir, .1 * ws).addScaledVector(yAx, -.12 * ws); GH.fore.lerp(mp, rel); }
+    b.upperarm_l.getWorldPosition(GH.A);
+    const poleL = GH.A.clone().addScaledVector(R, -.3 * ws).addScaledVector(GH.up, -.7 * ws);
+    ik2(b.upperarm_l, b.lowerarm_l, b.hand_l, GH.fore, poleL, W);
+    if (lq) ikSetWorldQ(b.hand_l, lq, W);
+    // close both hands around the gun
+    if (GH.fingerQ) for (const [base, q] of Object.entries(GH.fingerQ)) for (const side of ['_r', '_l']) { const bb = b[base + side]; if (bb) bb.quaternion.slerp(q, W); }
+  }
+  // the guns themselves follow the right hand's (now solved) frame
+  b.hand_r.updateWorldMatrix(true, true);
+  r.g.updateMatrixWorld(false);
+  r.holder.matrix.copy(GH.m.copy(r.g.matrixWorld).invert().multiply(W > .001 ? b.hand_r.matrixWorld : handM));
+  r.holder.matrixWorldNeedsUpdate = true;
 }
 function heroDeath() {
   if (!rig || !rig.mixer || rig.dead) return;
@@ -7789,7 +8039,7 @@ function startParty() {
   cineBars(true, `${CREWS[crewKey].name} held`, 'Block party tonight');
   // the hero puts the gun away and dances
   rig.party = true;
-  if (rig.bones.hand_r) for (const c of rig.bones.hand_r.children) c.visible = false;
+  if (rig.holder) rig.holder.visible = false; else if (rig.bones.hand_r) for (const c of rig.bones.hand_r.children) if (!c.isBone) c.visible = false;
   const d = rig.mixer.clipAction(CLIPS.Dance_Loop.full); d.reset().setEffectiveWeight(1).fadeIn(.5).play();
   for (const a of Object.values(rig.A || {})) if (a !== d) a.fadeOut(.5);
   for (const a of Object.values(rig.acts || {})) if (a !== d) a.fadeOut(.5);
@@ -7922,6 +8172,47 @@ function flyerFill(on) {
   $('flyerFoot').textContent = PARTY_COPY[crewKey] || PARTY_COPY.liberty;
 }
 
+/* ---- contact shadows: a soft dark pool under everyone standing on the street, so people sit on the ground
+   instead of floating over it. One instanced draw; multiplies the ground colour and leaves its alpha (the wet mark) alone ---- */
+const CONTACT = (() => {
+  const MAX = 72;
+  const mat = new THREE.ShaderMaterial({
+    vertexShader: `varying vec2 vUv; varying float vS;
+      void main(){ vUv = uv; vS = instanceColor.r; gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.); }`,
+    fragmentShader: `varying vec2 vUv; varying float vS;
+      void main(){ float r = length(vUv - .5) * 2.; float a = 1. - smoothstep(.0, 1., r); a *= a; gl_FragColor = vec4(vec3(1. - a * vS), 1.); }`,
+    blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor,
+    blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor, depthWrite: false, transparent: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  });
+  const geo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+  const mesh = new THREE.InstancedMesh(geo, mat, MAX); mesh.frustumCulled = false; mesh.renderOrder = 2; mesh.count = 0;
+  mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 3), 3);
+  scene.add(mesh);
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new V3(), pp = new V3(), c = new THREE.Color();
+  let n = 0;
+  const put = (x, y, z, size, k) => {
+    if (n >= MAX || k <= .01) return;
+    pp.set(x, y + .025, z); sc.set(size, 1, size); m4.compose(pp, q, sc); mesh.setMatrixAt(n, m4); c.setRGB(k, 0, 0); mesh.setColorAt(n, c); n++;
+  };
+  function update() {
+    n = 0;
+    if (!WORLD) { mesh.count = 0; return; }
+    const cx = camera.position.x, cz = camera.position.z, R2 = 55 * 55;
+    const near = (p) => (p.x - cx) ** 2 + (p.z - cz) ** 2 < R2;
+    // the hero: the pool shrinks and fades as they leave the ground
+    if (rig && rig.g.visible && P.pos) { const h = Math.max(0, P.pos.y - (P.groundY || 0)); put(P.pos.x, P.groundY || 0, P.pos.z, 1.25 + h * .3, .62 * Math.max(0, 1 - h / 2.5)); }
+    for (const R of MP.peers.values()) if (R.av && R.av.g.visible) put(R.av.g.position.x, 0, R.av.g.position.z, 1.25, .55);
+    for (const f of FIGHT.list) if (f.alive && f.g && f.g.visible && near(f.pos)) put(f.pos.x, 0, f.pos.z, 1.2, .55);
+    for (const k of NPC.list) if (k.g.visible && near(k.pos)) put(k.pos.x, k.pos.y, k.pos.z, k.chair ? 1.5 : 1.15, .5);
+    for (const a of aliens) {
+      const p = a.g.position; if (!a.g.visible || !near(p) || p.y > 4 || a.state === 'burrow') continue;
+      const s = (a.g.scale.x || 1) * (a.brute ? 1.9 : 1.2); put(p.x, 0, p.z, s, .55 * (1 - p.y / 4));
+    }
+    mesh.count = n; mesh.instanceMatrix.needsUpdate = true; if (n) mesh.instanceColor.needsUpdate = true;
+  }
+  return { update, mesh };
+})();
+
 /* ================= assets: HDR skies and PBR surfaces ================= */
 async function loadBitmap(url, flip = true) {
   const res = await fetch(url); if (!res.ok) throw new Error(url + ' HTTP ' + res.status);
@@ -7969,8 +8260,8 @@ async function loadSurfaces() {
 const MOODS = {
   dusk: { proc: true, light: 3.4, lightCol: '#ff9a58', hemi: .5, hemiSky: '#5262c8', hemiGround: '#2a1622', envI: .62, exp: .72, fogD: .0019, fogCol: [.28, .11, .22], win: 2.4, bloomT: 1.0, sunAz: 62, sunEl: 14 },
   sunset: { bg: true, minEl: 12, light: 3.8, lightCol: '#ffb070', hemi: .25, envI: .55, exp: .56, fogD: .0017, win: 1.2, bgI: .6, bloomT: .9 },
-  afternoon: { bg: false, minEl: 32, light: 3.6, hemi: .22, envI: .75, exp: .6, fogD: .0009, win: 0, zenith: '#2f66c4', horizon: '#bcd0e4', glow: .55, bloomT: 2.6, cover: .42, cLit: '#fff6ea', cShade: '#8a94ae' },
-  midday: { bg: false, minEl: 58, light: 3.4, hemi: .18, envI: .5, exp: .5, fogD: .0008, win: 0, zenith: '#2a5fb8', horizon: '#b4cbe2', glow: .4, bloomT: 2.4, cover: .32, cLit: '#ffffff', cShade: '#98a2b8' },
+  afternoon: { bg: false, minEl: 32, light: 3.6, hemi: .22, envI: .75, exp: .6, fogD: .00135, win: 0, zenith: '#2f66c4', horizon: '#bcd0e4', glow: .55, bloomT: 2.6, cover: .42, cLit: '#fff6ea', cShade: '#8a94ae' },
+  midday: { bg: false, minEl: 58, light: 3.4, hemi: .18, envI: .5, exp: .5, fogD: .0012, win: 0, zenith: '#2a5fb8', horizon: '#b4cbe2', glow: .4, bloomT: 2.4, cover: .32, cLit: '#ffffff', cShade: '#98a2b8' },
   overcast: { bg: false, minEl: 45, light: .7, hemi: .45, envI: 1.1, exp: .68, fogD: .0019, win: .35, zenith: '#4f5966', horizon: '#9aa3ad', glow: .05, bloomT: 1.6, cover: .88, cLit: '#c3c9d2', cLitI: 1, cShade: '#3c4450' },
 };
 let SKYMETA = null;
@@ -8375,7 +8666,7 @@ buildLoadout();
   const boot = () => { menu.classList.add('boot'); clearTimeout(boot.t); boot.t = setTimeout(() => menu.classList.remove('boot'), 1400); };
   new MutationObserver(() => { if (!menu.hidden) boot(); }).observe(menu, { attributes: true, attributeFilter: ['hidden'] }); boot();
 }
-window.__tc = { CINEX: { boss: () => { for (const x of aliens.slice()) killAlien(x, false); toSpawn = toSpawnG = 0; wave = BOSS_WAVE; return startBoss(); }, win: () => bossDefeated(), BCINE, PARTY, BOSS }, NPCX: { cheer: b => npcCheer(b), blast: (x, z, k) => npcBlast(x, z, k), recruit: () => npcRecruit(true), porches: () => PORCH_SPOTS.length, spawnAlien: (b, x, z) => spawnAlien(b, x, z) }, initAudio: () => initAudio(), setCrew: k => setCrew(k), MUSIC, muralMat, FXQ, buildPost: () => buildPost(), get godrays() { return godrays; }, applyMood: k => applyMood(k), MOODS, sun, get hbao() { return hbao; }, film, bloomFx, wetEffect, composer, THREE, nadeMesh, LOAD, setLoad: (s, k) => setLoad(s, k), NADES, FIREZ, ARC, throwNade: () => throwNade(), applyLoadout: () => applyLoadout(), PUFF, CASE, DECAL, DEBRIS, puff: (x, y, z, o) => puff(x, y, z, o), decal: (x, z, s, k) => decal(x, z, s, k), debris: (...a) => debris(...a), get camera() { return camera; }, WPN, GUNS, ROCKETS, nextWeapon: () => nextWeapon(), pickupWeapon: k => pickupWeapon(k), get rig() { return rig; }, SCOPE, CINE, netHit: (a, d) => netHit(a, d), CITY, cityStart: r => cityStart(r), SFX, AMB, mpQuick: () => mpQuick(), mpHit: (i, d) => mpHit(i, d), REC, achUnlock: k => achUnlock(k), MP, mpHost: () => mpHost(), mpJoin: (c, k) => mpJoin(c, k), GP, get mode() { return mode; }, V3, LASER, TBEAM, SWARM, inp, fireLaser: (a, b, c, o) => fireLaser(a, b, c, o), dropLoot: (p, k) => dropLoot(p, k), collectLoot: k => collectLoot(k), boomFX: (x, y, z, s, k) => boomFX(x, y, z, s, k), freeSpot: (x, z, r) => freeSpot(x, z, r), rayClear: (x, z, ex, ez) => { const o = new V3(x, 2, z), d = new V3(ex - x, 0, ez - z), L = d.length(); d.divideScalar(L); return rayWorld(o, d, L, false).t >= L - 6; }, DEST, CARS, smashCar: (c, d, s) => smashCar(c, d, s), NPC, FIGHT, PICK, SUPPLY, aliens, drones, get van() { return van; }, MUSIC, initAudio: () => initAudio(), MURALS, endRun: w => endRun(w), wetPass, MENU_CAM, get time() { return time; }, freeze: v => { FROZEN = v; clock.getDelta(); }, sim: (sec, st = 1 / 30) => { for (let t = 0; t < sec; t += st) tick(st); }, render: () => composer.render(), tick, play: (m, r) => play(m, r), dtMax: v => { DT_MAX = v; }, lockPR: v => { prLock = 1; pr = v; renderer.setPixelRatio(pr); composer.setSize(innerWidth, innerHeight, false); }, P, setCrew, applyMood, get state() { return state; }, get score() { return score; }, killAlien: a => killAlien(a, false), killDrone: d => killDrone(d, drones.indexOf(d)) };
+window.__tc = { spawnRigged: (k, x, z) => spawnRigged(k, x, z), killAlien: (a) => killAlien(a, false), blastPush: (x, y, z, R, pw) => blastPush(x, y, z, R, pw), corpses, GH, get rig() { return rig; }, camera, setFrozen: v => { FROZEN = v; }, depthAO, CINEX: { boss: () => { for (const x of aliens.slice()) killAlien(x, false); toSpawn = toSpawnG = 0; wave = BOSS_WAVE; return startBoss(); }, win: () => bossDefeated(), BCINE, PARTY, BOSS }, NPCX: { cheer: b => npcCheer(b), blast: (x, z, k) => npcBlast(x, z, k), recruit: () => npcRecruit(true), porches: () => PORCH_SPOTS.length, spawnAlien: (b, x, z) => spawnAlien(b, x, z) }, initAudio: () => initAudio(), setCrew: k => setCrew(k), MUSIC, muralMat, FXQ, buildPost: () => buildPost(), get godrays() { return godrays; }, applyMood: k => applyMood(k), MOODS, sun, get hbao() { return hbao; }, film, bloomFx, wetEffect, composer, THREE, nadeMesh, LOAD, setLoad: (s, k) => setLoad(s, k), NADES, FIREZ, ARC, throwNade: () => throwNade(), applyLoadout: () => applyLoadout(), PUFF, CASE, DECAL, DEBRIS, puff: (x, y, z, o) => puff(x, y, z, o), decal: (x, z, s, k) => decal(x, z, s, k), debris: (...a) => debris(...a), get camera() { return camera; }, WPN, GUNS, ROCKETS, nextWeapon: () => nextWeapon(), pickupWeapon: k => pickupWeapon(k), get rig() { return rig; }, SCOPE, CINE, netHit: (a, d) => netHit(a, d), CITY, cityStart: r => cityStart(r), SFX, AMB, mpQuick: () => mpQuick(), mpHit: (i, d) => mpHit(i, d), REC, achUnlock: k => achUnlock(k), MP, mpHost: () => mpHost(), mpJoin: (c, k) => mpJoin(c, k), GP, get mode() { return mode; }, V3, LASER, TBEAM, SWARM, inp, fireLaser: (a, b, c, o) => fireLaser(a, b, c, o), dropLoot: (p, k) => dropLoot(p, k), collectLoot: k => collectLoot(k), boomFX: (x, y, z, s, k) => boomFX(x, y, z, s, k), freeSpot: (x, z, r) => freeSpot(x, z, r), rayClear: (x, z, ex, ez) => { const o = new V3(x, 2, z), d = new V3(ex - x, 0, ez - z), L = d.length(); d.divideScalar(L); return rayWorld(o, d, L, false).t >= L - 6; }, DEST, CARS, smashCar: (c, d, s) => smashCar(c, d, s), NPC, FIGHT, PICK, SUPPLY, aliens, drones, get van() { return van; }, MUSIC, initAudio: () => initAudio(), MURALS, endRun: w => endRun(w), wetPass, MENU_CAM, get time() { return time; }, freeze: v => { FROZEN = v; clock.getDelta(); }, sim: (sec, st = 1 / 30) => { for (let t = 0; t < sec; t += st) tick(st); }, render: () => composer.render(), tick, play: (m, r) => play(m, r), dtMax: v => { DT_MAX = v; }, lockPR: v => { prLock = 1; pr = v; renderer.setPixelRatio(pr); composer.setSize(innerWidth, innerHeight, false); }, P, setCrew, applyMood, get state() { return state; }, get score() { return score; }, killAlien: a => killAlien(a, false), killDrone: d => killDrone(d, drones.indexOf(d)) };
 $('play').disabled = false; $('playLbl').textContent = 'Hold the block'; $('miConvoy').disabled = false;
 menuSelect($('play'));
 </script>
