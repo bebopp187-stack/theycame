@@ -7413,8 +7413,9 @@ function animateHero(dt, hs, combat, r = rig, S = P) {
     const ax = (S.vel.x - r.pv.x) / dt, az = (S.vel.z - r.pv.z) / dt; r.pv.copy(S.vel);
     const fa = ax * fx + az * fz, la = ax * rx + az * rz, on = S.ground ? 1 - (r.rollW || 0) : 0;
     r.leanF = damp(r.leanF || 0, clamp(fa * .011, -.15, .15) * on, 5, dt); r.leanS = damp(r.leanS || 0, clamp(la * .009, -.13, .13) * on, 5, dt);
-    if (Math.abs(r.leanF) > .002) { _ax.set(rx, 0, rz); turnBone(r.bones.spine_01, _ax, -r.leanF); }
-    if (Math.abs(r.leanS) > .002) { _ax.set(fx, 0, fz); turnBone(r.bones.spine_01, _ax, r.leanS); }
+    // (spine_02, not spine_01: the clips never key spine_01, so a turn there would pile up frame after frame)
+    if (Math.abs(r.leanF) > .002) { _ax.set(rx, 0, rz); turnBone(r.bones.spine_02, _ax, -r.leanF); }
+    if (Math.abs(r.leanS) > .002) { _ax.set(fx, 0, fz); turnBone(r.bones.spine_02, _ax, r.leanS); }
   }
   rigHold(r, S, dt, (1 - (r.rollW || 0)) * (1 - (r.thrW || 0)));
 }
@@ -7511,7 +7512,7 @@ function rigHold(r, S, dt, w) {
   const gA = GH.v2.copy(GH.sh).addScaledVector(R, .14 * ws).addScaledVector(GH.up, -.04 * ws).addScaledVector(dA, .27 * ws);
   // low-ready: muzzle down and in across the body; sprint: carried diagonally across the chest
   const yawIn = (a, pitch, out) => { const c = Math.cos(a), s = Math.sin(a); out.set(F.x * c - R.x * s, 0, F.z * c - R.z * s); const cpp = Math.cos(pitch); out.multiplyScalar(cpp).y = Math.sin(pitch); return out; };
-  const dL = yawIn(.62, -.2, new V3()), dS = yawIn(1.1, .5, new V3());
+  const dL = yawIn(.62, -.2, new V3()), dS = yawIn(.95, .28, new V3());
   const gL = GH.sh.clone().addScaledVector(R, .11 * ws).addScaledVector(GH.up, -.06 * ws).addScaledVector(F, .25 * ws);
   const gS = GH.sh.clone().addScaledVector(R, .1 * ws).addScaledVector(GH.up, -.18 * ws).addScaledVector(F, .22 * ws);
   GH.dir.set(0, 0, 0).addScaledVector(dA, cmb).addScaledVector(dL, low).addScaledVector(dS, spr).normalize();
