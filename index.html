@@ -7051,7 +7051,7 @@ function tick(dt) {
     if (SIMP) { if (mode === 'convoy') updateSupply(dt); else if (CITY.on) citySpawn(dt); else if (!MP.client) updateWaves(dt); updateHud(dt); }
     if (engGain) engGain.gain.value = state === 'play' && driving ? .05 : 0;
     if (state === 'menu' && !rig.mixer) { rig.legs[0].rotation.x = rig.legs[1].rotation.x = 0; rig.upper.rotation.x = -.18; }
-    if (rig.mixer && state !== 'play' && state !== 'paused') { rig.g.position.copy(P.pos); rig.g.rotation.y = P.bodyYaw; rig.mixer.update(dt); if (!rig.party) rigHold(rig, P, dt, rig.dead ? 0 : 1); }
+    if (rig.mixer && state !== 'play' && state !== 'paused') { rig.g.position.copy(P.pos); rig.g.rotation.y = P.bodyYaw; rig.mixer.update(dt); if (!rig.party) rigHold(rig, P, dt, 0); }
     if (WORLD) { updateNPCs(dt); updateSay(dt); }
     if (SIMP) { updateFighters(dt); updatePickups(dt); }
     if (WORLD) { updateDestruction(dt); updateExpl(dt); }
@@ -7375,7 +7375,7 @@ function animateHero(dt, hs, combat, r = rig, S = P) {
   A.idleL.setEffectiveWeight(wIdle); A.jogL.setEffectiveWeight(wJog); A.sprL.setEffectiveWeight(wSpr); A.airL.setEffectiveWeight(wAir);
   const base = (1 - r.combat) * (1 - r.relW), aim = r.combat * (1 - r.relW);
   // the library's sprint folds the chest nearly flat; with a rifle in both hands, carry most of the jog's upright torso into it
-  A.idleU.setEffectiveWeight(wIdle * base); A.jogU.setEffectiveWeight((wJog + wSpr * .55) * base); A.sprU.setEffectiveWeight(wSpr * .45 * base); A.airU.setEffectiveWeight(wAir * base);
+  A.idleU.setEffectiveWeight(wIdle * base); A.jogU.setEffectiveWeight(wJog * base); A.sprU.setEffectiveWeight(wSpr * base); A.airU.setEffectiveWeight(wAir * base);
   r.sprW = spr * gnd;
     // the library's aim-up / aim-down poses are a full 90 degrees, so blend by pitch over a quarter turn
   const up = clamp(S.pitch / 1.5708, 0, 1), dn = clamp(-S.pitch / 1.5708, 0, 1);
@@ -7407,17 +7407,7 @@ function animateHero(dt, hs, combat, r = rig, S = P) {
   r.kick = damp(r.kick, 0, 16, dt);
   const extra = r.kick * .07;
   if (Math.abs(extra) > .001) { _ax.set(Math.cos(S.bodyYaw), 0, -Math.sin(S.bodyYaw)); turnBone(r.bones.spine_03, _ax, extra); }
-  // weight: the chest pitches into acceleration and braking, and leans into turns
-  if (dt > 0) {
-    r.pv = r.pv || S.vel.clone();
-    const ax = (S.vel.x - r.pv.x) / dt, az = (S.vel.z - r.pv.z) / dt; r.pv.copy(S.vel);
-    const fa = ax * fx + az * fz, la = ax * rx + az * rz, on = S.ground ? 1 - (r.rollW || 0) : 0;
-    r.leanF = damp(r.leanF || 0, clamp(fa * .011, -.15, .15) * on, 5, dt); r.leanS = damp(r.leanS || 0, clamp(la * .009, -.13, .13) * on, 5, dt);
-    // (spine_02, not spine_01: the clips never key spine_01, so a turn there would pile up frame after frame)
-    if (Math.abs(r.leanF) > .002) { _ax.set(rx, 0, rz); turnBone(r.bones.spine_02, _ax, -r.leanF); }
-    if (Math.abs(r.leanS) > .002) { _ax.set(fx, 0, fz); turnBone(r.bones.spine_02, _ax, r.leanS); }
-  }
-  rigHold(r, S, dt, (1 - (r.rollW || 0)) * (1 - (r.thrW || 0)));
+  rigHold(r, S, dt, 0);
 }
 
 /* ---- two-handed weapon handling. The library only has pistol poses, so a rifle used to dangle from one hand.
@@ -7466,7 +7456,7 @@ function rigSetupHold(r) {
       GH.fingerQ[bn.slice(0, -2)] = new THREE.Quaternion().fromArray(t.values, 0);
     }
   }
-  r.holdW = 1;
+  r.holdW = 0;
 }
 // rotate a bone (in world terms) so that its 'from' direction points along 'to', by weight w
 function ikTurn(bone, from, to, w) {
@@ -7569,7 +7559,14 @@ function rigHold(r, S, dt, w) {
   // the guns themselves follow the right hand's (now solved) frame
   b.hand_r.updateWorldMatrix(true, true);
   r.g.updateMatrixWorld(false);
-  r.holder.matrix.copy(GH.m.copy(r.g.matrixWorld).invert().multiply(W > .001 ? b.hand_r.matrixWorld : handM));
+  const HW = W > .001 ? b.hand_r.matrixWorld : handM;
+  if (k > .001) {
+    HW.decompose(GH.p, GH.q, GH.s);
+    const u = 1 / (GH.s.x || 1);
+    GH.m3.makeRotationX(k * .9).setPosition(0, 0, k * .55 * ws * u);
+    GH.m2.copy(HW).multiply(r.gunLocal).multiply(GH.m3).multiply(r.gunLocalInv);
+    r.holder.matrix.copy(GH.m.copy(r.g.matrixWorld).invert().multiply(GH.m2));
+  } else r.holder.matrix.copy(GH.m.copy(r.g.matrixWorld).invert().multiply(HW));
   r.holder.matrixWorldNeedsUpdate = true;
 }
 function heroDeath() {
