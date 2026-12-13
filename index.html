@@ -7563,7 +7563,7 @@ function rigHold(r, S, dt, w) {
   if (k > .001) {
     HW.decompose(GH.p, GH.q, GH.s);
     const u = 1 / (GH.s.x || 1);
-    GH.m3.makeRotationX(k * .9).setPosition(0, 0, k * .55 * ws * u);
+    GH.m3.makeRotationX(k * .3).setPosition(0, 0, k * .16 * ws * u);
     GH.m2.copy(HW).multiply(r.gunLocal).multiply(GH.m3).multiply(r.gunLocalInv);
     r.holder.matrix.copy(GH.m.copy(r.g.matrixWorld).invert().multiply(GH.m2));
   } else r.holder.matrix.copy(GH.m.copy(r.g.matrixWorld).invert().multiply(HW));
